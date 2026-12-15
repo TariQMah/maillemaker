@@ -142,3 +142,5 @@ pre.rows { font: 11px/1.5 ui-monospace, Menlo, monospace; color: var(--muted); w
   button, select, input { min-height: 38px; }
   .toolbar button { padding: 6px 12px; }
 }
+.gap-row { grid-template-columns: 26px 1fr; cursor: pointer; color: var(--muted); }
+.gap-chip { width: 22px; height: 22px; border: 1px dashed var(--frame); border-radius: 50%; }

@@ -21,10 +21,11 @@ export function selectColor(i: number): void {
 
 function renderBrush(): void {
   const c = current().palette[state.color];
+  const name = state.color === EMPTY ? "no ring" : c?.name ?? "";
   const chip = $("brush-color");
   chip.style.background = c?.hex ?? "transparent";
-  chip.title = `Painting with ${c?.name ?? "?"}`;
-  $("brush-name").textContent = c?.name ?? "";
+  chip.title = `Painting with ${name}`;
+  $("brush-name").textContent = name;
 }
 
 function renderPalette(): void {
@@ -53,6 +54,10 @@ function renderPalette(): void {
     row.append(color, name, stock, del);
     box.append(row);
   });
+  const gap = el("div", { className: "swatch-row gap-row" + (state.color === EMPTY ? " active" : ""), title: "Paint with this to remove rings: for non-rectangular shapes and cut-outs" });
+  gap.append(el("span", { className: "gap-chip" }), el("span", { textContent: "No ring (gap)" }));
+  gap.addEventListener("pointerdown", () => selectColor(EMPTY));
+  box.append(gap);
 }
 
 function renderStats(): void {

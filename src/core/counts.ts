@@ -94,8 +94,8 @@ export function rowChart(p: Pattern): RowRun[][] {
 export function rowChartText(p: Pattern): string {
   return rowChart(p)
     .map((runs, r) => {
-      const total = runs.reduce((n, x) => n + x.length, 0);
-      const body = runs.map((x) => `${x.length} ${p.palette[x.color]?.name ?? x.color}`).join(", ");
+      const total = runs.reduce((n, x) => n + (x.color === EMPTY ? 0 : x.length), 0);
+      const body = runs.map((x) => `${x.length} ${x.color === EMPTY ? "gap" : p.palette[x.color]?.name ?? x.color}`).join(", ");
       return `row ${String(r + 1).padStart(3)} (${total}): ${body}`;
     })
     .join("\n");

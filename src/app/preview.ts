@@ -16,6 +16,7 @@ export class Preview {
   private camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -100, 100);
   private mesh?: THREE.InstancedMesh;
   private slotOfInstance: number[] = [];
+  private placeOfInstance: { pos: THREE.Vector3; q: THREE.Quaternion }[] = [];
   private instanceOfSlot = new Map<number, number>();
   private material: THREE.MeshStandardMaterial;
   private pattern?: Pattern;
@@ -97,6 +98,7 @@ export class Preview {
       const { center, normal } = e41Ring(row, col, layout);
       pos.set(center[0], -center[1], center[2]);
       q.setFromUnitVectors(zAxis, new THREE.Vector3(normal[0], normal[1], normal[2]));
+      this.placeOfInstance[i] = { pos: pos.clone(), q: q.clone() };
       mesh.setMatrixAt(i, m.compose(pos, q, one));
     });
     mesh.instanceMatrix.needsUpdate = true;
@@ -151,11 +153,15 @@ export class Preview {
     if (!p || !mesh) return;
     const color = new THREE.Color();
     const cache = p.palette.map((c) => new THREE.Color(c.hex));
+    // a gap (no ring) shows as a small faint ring, so it is clearly empty but can still be painted back
+    const m = new THREE.Matrix4(), full = new THREE.Vector3(1, 1, 1), small = new THREE.Vector3(0.3, 0.3, 0.3);
     this.slotOfInstance.forEach((slot, i) => {
-      const idx = p.rings[slot];
-      mesh.setColorAt(i, idx === EMPTY ? color.set("#000") : cache[idx] ?? color.set("#f0f"));
+      const idx = p.rings[slot], at = this.placeOfInstance[i];
+      mesh.setColorAt(i, idx === EMPTY ? color.set("#55565c") : cache[idx] ?? color.set("#f0f"));
+      mesh.setMatrixAt(i, m.compose(at.pos, at.q, idx === EMPTY ? small : full));
     });
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.instanceMatrix.needsUpdate = true;
     this.dirty = true;
   }
 

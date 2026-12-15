@@ -62,7 +62,7 @@ export function initViewportInput(preview: Preview): void {
     const hit = preview.pick(e.clientX, e.clientY);
     if (!hit) return;
     const p = current();
-    if (state.tool === "pick") return selectColor(Math.max(0, getRing(p, hit.row, hit.col)));
+    if (state.tool === "pick") return selectColor(getRing(p, hit.row, hit.col));
     if (state.tool === "fill") return void setPattern(mirrorPoints(p, hit, state.mirror).reduce((q, h) => floodFill(q, h.row, h.col, state.color), p));
     if (state.tool === "replace") return void setPattern(replaceColor(p, getRing(p, hit.row, hit.col), state.color));
     drag = { mode: "brush", x: e.clientX, y: e.clientY, start: hit, last: hit, working: paint(p, [hit]) };
