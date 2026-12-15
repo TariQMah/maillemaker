@@ -28,6 +28,8 @@ export async function loadImage(dataUrl: string): Promise<void> {
   const c = el("canvas", { width: Math.round(img.width * k), height: Math.round(img.height * k) });
   const g = c.getContext("2d")!;
   g.drawImage(img, 0, 0, c.width, c.height);
+  // phone photos are many MB; keep the downscaled copy so the autosave can hold it
+  if (k < 1) dataUrl = c.toDataURL("image/png");
   source = { dataUrl, img, pixels: g.getImageData(0, 0, c.width, c.height) };
   if (!settings.place && layout()) settings = { ...settings, place: fitPlacement(source.pixels, current(), layout()!, settings, "contain") };
   converted = false;

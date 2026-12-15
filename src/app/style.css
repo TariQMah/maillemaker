@@ -81,7 +81,7 @@ label.inline { display: flex; align-items: center; gap: 8px; }
 .btns { display: flex; flex-wrap: wrap; gap: 6px; }
 
 .stage { grid-area: stage; position: relative; min-width: 0; border: 3px ridge var(--frame); background: #000; }
-#viewport { position: absolute; inset: 0; }
+#viewport { position: absolute; inset: 0; touch-action: none; -webkit-user-select: none; user-select: none; }
 #viewport canvas { display: block; }
 .toolbar {
   position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
@@ -133,3 +133,12 @@ pre.rows { font: 11px/1.5 ui-monospace, Menlo, monospace; color: var(--muted); w
 #inlay-reference[hidden] { display: none; }
 #inlay-form input[type=file] { font-size: 11px; }
 .panel details { margin: 10px 0; }
+
+/* tablets and narrow windows: rings view on top, panels stacked below, page scrolls */
+@media (max-width: 1100px) {
+  body { height: auto; min-height: 100vh; overflow: auto; grid-template: "top" auto "stage" 72vh "left" auto "right" auto / 1fr; }
+}
+@media (pointer: coarse) {
+  button, select, input { min-height: 38px; }
+  .toolbar button { padding: 6px 12px; }
+}

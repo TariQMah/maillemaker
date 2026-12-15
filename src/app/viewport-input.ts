@@ -23,8 +23,34 @@ export function initViewportInput(preview: Preview): void {
     withRings(p, hits.flatMap((h) => mirrorPoints(p, h, state.mirror)).map((h) => ({ ...h, color: state.color })));
 
   vp.addEventListener("contextmenu", (e) => e.preventDefault());
+  // touch: one finger uses the tool, two fingers pan and pinch-zoom (cancelling any stroke the first finger started)
+  const touches = new Map<number, { x: number; y: number }>();
+  let pinch: { x: number; y: number; dist: number } | null = null;
+  const pinchState = () => {
+    const [a, b] = [...touches.values()];
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, dist: Math.hypot(a.x - b.x, a.y - b.y) };
+  };
+  const endTouch = (e: PointerEvent) => {
+    touches.delete(e.pointerId);
+    if (touches.size < 2) pinch = null;
+  };
+  vp.addEventListener("pointercancel", (e) => {
+    endTouch(e);
+    if (drag?.mode === "brush") show(current());
+    drag = null;
+  });
   vp.addEventListener("pointerdown", (e) => {
     vp.setPointerCapture(e.pointerId);
+    if (e.pointerType === "touch") {
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touches.size === 2) {
+        if (drag?.mode === "brush") show(current());
+        drag = null;
+        pinch = pinchState();
+        return;
+      }
+      if (touches.size > 2) return;
+    }
     if (state.tool === "pan" || spaceDown || e.button !== 0) {
       drag = { mode: "pan", x: e.clientX, y: e.clientY };
       return;
@@ -43,6 +69,14 @@ export function initViewportInput(preview: Preview): void {
     show(drag.working!);
   });
   vp.addEventListener("pointermove", (e) => {
+    if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch && touches.size === 2) {
+      const now = pinchState();
+      preview.panPixels(now.x - pinch.x, now.y - pinch.y);
+      if (pinch.dist > 0) preview.zoomAt(now.dist / pinch.dist, now.x, now.y);
+      pinch = now;
+      return;
+    }
     if (!drag) return;
     if (drag.mode === "image") {
       const a = preview.toWorld(drag.x, drag.y), b = preview.toWorld(e.clientX, e.clientY);
@@ -66,7 +100,8 @@ export function initViewportInput(preview: Preview): void {
     drag.last = hit;
     show(drag.working);
   });
-  vp.addEventListener("pointerup", () => {
+  vp.addEventListener("pointerup", (e) => {
+    endTouch(e);
     if (drag?.mode === "brush" && drag.working) setPattern(drag.working);
     if (drag?.mode === "image") commitImageMove();
     drag = null;
