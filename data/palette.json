@@ -1,0 +1,16 @@
+{
+  "note": "Starting palette. On-screen colors approximate anodized aluminum; edit name and hex per project.",
+  "colors": [
+    { "name": "silver", "hex": "#c9ccd1" },
+    { "name": "black", "hex": "#1c1c20" },
+    { "name": "red", "hex": "#c4161c" },
+    { "name": "orange", "hex": "#ec6a12" },
+    { "name": "yellow", "hex": "#f2c418" },
+    { "name": "green", "hex": "#1f9a3a" },
+    { "name": "blue", "hex": "#1f5fd1" },
+    { "name": "indigo", "hex": "#3a2f9e" },
+    { "name": "violet", "hex": "#8a3fc2" },
+    { "name": "white", "hex": "#f2f2f0" },
+    { "name": "gunmetal", "hex": "#55595f" }
+  ]
+}

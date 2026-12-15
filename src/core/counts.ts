@@ -1,0 +1,115 @@
+import type { E41Layout } from "./e41-solver.ts";
+import { inventoryFor } from "./inventory.ts";
+import { EMPTY, rowLength, type Pattern } from "./pattern.ts";
+import { findRingSize, ringMassGrams } from "./ring-sizes.ts";
+
+export interface ColorCount {
+  index: number;
+  name: string;
+  hex: string;
+  count: number;
+  stock?: number;
+  estimatedStock?: boolean;
+  shortfall: number; // 0 when stock is unknown or enough
+}
+
+export interface PatternStats {
+  colors: ColorCount[]; // only colors used, most rings first
+  total: number;
+  widthMm: number;
+  heightMm: number;
+  weightGrams: number;
+  hours?: number;
+}
+
+export function countRings(p: Pattern): Map<number, number> {
+  const counts = new Map<number, number>();
+  for (const c of p.rings) if (c !== EMPTY) counts.set(c, (counts.get(c) ?? 0) + 1);
+  return counts;
+}
+
+/** Finished sheet size: outermost ring edges, with rings tilted per the layout. */
+export function sheetSizeMm(p: Pattern, layout: E41Layout): { widthMm: number; heightMm: number } {
+  const s = findRingSize(p.ringSizes[0]);
+  const bigR = (s.idMm + s.wireMm) / 2;
+  const halfX = bigR * Math.cos(layout.tilt) + s.wireMm / 2;
+  const halfY = bigR + s.wireMm / 2;
+  const shift = p.rows > 1 && p.rowMode === "equal" ? layout.sx / 2 : 0;
+  return {
+    widthMm: (p.cols - 1) * layout.sx + shift + 2 * halfX,
+    heightMm: (p.rows - 1) * layout.sy + 2 * halfY,
+  };
+}
+
+export function patternStats(p: Pattern, layout: E41Layout, ringsPerHour?: number): PatternStats {
+  const counts = countRings(p);
+  const colors: ColorCount[] = [...counts.entries()]
+    .map(([index, count]) => {
+      const c = p.palette[index];
+
+      const inventory = inventoryFor(p.ringSizes[0],c);
+      return {
+        index,
+        name: c?.name ?? `color ${index}`,
+        hex: c?.hex ?? "#ff00ff",
+        count,
+        stock: inventory?.count,
+        estimatedStock: inventory?.estimated,
+        shortfall: inventory ? Math.max(0,count-inventory.count) : 0,
+      };
+    })
+    .sort((a, b) => b.count - a.count);
+  const total = colors.reduce((n, c) => n + c.count, 0);
+  const mass = ringMassGrams(findRingSize(p.ringSizes[0]));
+  return {
+    colors,
+    total,
+    ...sheetSizeMm(p, layout),
+    weightGrams: total * mass,
+    hours: ringsPerHour && ringsPerHour > 0 ? total / ringsPerHour : undefined,
+  };
+}
+
+export interface RowRun {
+  color: number;
+  length: number;
+}
+
+/** Color runs per row, left to right, top row first. */
+export function rowChart(p: Pattern): RowRun[][] {
+  const out: RowRun[][] = [];
+  for (let r = 0; r < p.rows; r++) {
+    const runs: RowRun[] = [];
+    for (let c = 0; c < rowLength(p, r); c++) {
+      const color = p.rings[r * p.cols + c];
+      const last = runs[runs.length - 1];
+      if (last && last.color === color) last.length++;
+      else runs.push({ color, length: 1 });
+    }
+    out.push(runs);
+  }
+  return out;
+}
+
+export function rowChartText(p: Pattern): string {
+  return rowChart(p)
+    .map((runs, r) => {
+      const total = runs.reduce((n, x) => n + x.length, 0);
+      const body = runs.map((x) => `${x.length} ${p.palette[x.color]?.name ?? x.color}`).join(", ");
+      return `row ${String(r + 1).padStart(3)} (${total}): ${body}`;
+    })
+    .join("\n");
+}
+
+/** Grid size (cols × rows) whose finished sheet is closest to the given size. */
+export function gridForSize(widthMm: number, heightMm: number, p: Pick<Pattern, "rowMode" | "ringSizes">, layout: E41Layout): { cols: number; rows: number } {
+  const s = findRingSize(p.ringSizes[0]);
+  const bigR = (s.idMm + s.wireMm) / 2;
+  const halfX = bigR * Math.cos(layout.tilt) + s.wireMm / 2;
+  const halfY = bigR + s.wireMm / 2;
+  const shift = p.rowMode === "equal" ? layout.sx / 2 : 0;
+  return {
+    cols: Math.max(2, Math.round((widthMm - 2 * halfX - shift) / layout.sx) + 1),
+    rows: Math.max(2, Math.round((heightMm - 2 * halfY) / layout.sy) + 1),
+  };
+}

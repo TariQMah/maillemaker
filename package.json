@@ -1,0 +1,26 @@
+{
+  "name": "maillemaker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx src/server/main.ts",
+    "build": "vite build",
+    "test": "vitest run",
+    "inlay": "python3 tools/e41-inlay/scripts/inlay.py"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "three": "^0.187.0",
+    "ws": "^8.23.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.187.0",
+    "@types/ws": "^8.18.2",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  }
+}

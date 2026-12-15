@@ -1,0 +1,70 @@
+// Pattern edits. All return a new Pattern.
+import { getRing, rowLength, slotExists, type Pattern } from "./pattern.ts";
+
+/** Rings that touch (r, c) in E4-1: same-row neighbors plus the 4 linked rings above and below. */
+export function neighbors(p: Pattern, r: number, c: number): [number, number][] {
+  // odd rows sit half a ring to the right, so row r links cols (c-1, c) of an odd row when r is even, (c, c+1) when r is odd
+  const off = r % 2 === 0 ? -1 : 0;
+  const out: [number, number][] = [[r, c - 1], [r, c + 1], [r - 1, c + off], [r - 1, c + off + 1], [r + 1, c + off], [r + 1, c + off + 1]];
+  return out.filter(([rr, cc]) => slotExists(p, rr, cc));
+}
+
+export function floodFill(p: Pattern, row: number, col: number, color: number): Pattern {
+  const target = getRing(p, row, col);
+  if (!slotExists(p, row, col) || target === color) return p;
+  const rings = p.rings.slice();
+  const stack: [number, number][] = [[row, col]];
+  while (stack.length) {
+    const [r, c] = stack.pop()!;
+    const i = r * p.cols + c;
+    if (rings[i] !== target) continue;
+    rings[i] = color;
+    for (const n of neighbors(p, r, c)) if (rings[n[0] * p.cols + n[1]] === target) stack.push(n);
+  }
+  return { ...p, rings };
+}
+
+export function replaceColor(p: Pattern, from: number, to: number): Pattern {
+  return { ...p, rings: p.rings.map((c) => (c === from ? to : c)) };
+}
+
+/** Flip left↔right (axis "x") or top↔bottom (axis "y"). Exact in alternating row mode; equal mode flips per row. */
+export function mirror(p: Pattern, axis: "x" | "y"): Pattern {
+  const rings = p.rings.slice();
+  for (let r = 0; r < p.rows; r++) {
+    for (let c = 0; c < rowLength(p, r); c++) {
+      const [sr, sc] = axis === "x" ? [r, rowLength(p, r) - 1 - c] : [p.rows - 1 - r, c];
+      if (slotExists(p, sr, sc)) rings[r * p.cols + c] = p.rings[sr * p.cols + sc];
+    }
+  }
+  return { ...p, rings };
+}
+
+export type MirrorMode = "off" | "x" | "y" | "xy";
+
+/** A ring and its mirror twins (left↔right, top↔bottom, or all four quadrants), using the same mapping as `mirror`. */
+export function mirrorPoints(p: Pattern, at: { row: number; col: number }, mode: MirrorMode): { row: number; col: number }[] {
+  const flipX = (q: { row: number; col: number }) => ({ row: q.row, col: rowLength(p, q.row) - 1 - q.col });
+  const flipY = (q: { row: number; col: number }) => ({ row: p.rows - 1 - q.row, col: q.col });
+  let pts = [{ row: at.row, col: at.col }];
+  // top↔bottom first, so left↔right uses the length of the row each twin lands in
+  if (mode === "y" || mode === "xy") pts = [...pts, ...pts.map(flipY)];
+  if (mode === "x" || mode === "xy") pts = [...pts, ...pts.map(flipX)];
+  const seen = new Set<string>();
+  return pts.filter((q) => slotExists(p, q.row, q.col) && !seen.has(`${q.row},${q.col}`) && seen.add(`${q.row},${q.col}`));
+}
+
+/** Draw a straight run of rings between two hits (so fast brush drags don't leave gaps). */
+// Shift-drag: snap the ring under the cursor onto the start ring's row or column, whichever the stroke follows more.
+export function lockToStraightLine(start: { row: number; col: number }, hit: { row: number; col: number }): { row: number; col: number } {
+  return Math.abs(hit.col - start.col) >= Math.abs(hit.row - start.row) ? { row: start.row, col: hit.col } : { row: hit.row, col: start.col };
+}
+
+export function lineBetween(a: { row: number; col: number }, b: { row: number; col: number }): { row: number; col: number }[] {
+  const steps = Math.max(Math.abs(b.row - a.row), Math.abs(b.col - a.col), 1);
+  const out: { row: number; col: number }[] = [];
+  for (let i = 0; i <= steps; i++) {
+    out.push({ row: Math.round(a.row + ((b.row - a.row) * i) / steps), col: Math.round(a.col + ((b.col - a.col) * i) / steps) });
+  }
+  return out;
+}

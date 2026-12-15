@@ -1,0 +1,63 @@
+{
+  "palette": {
+    "Black": "#252627",
+    "Frost": "#dadad5",
+    "Black Ice": "#858587",
+    "Dark Rose": "#ae607c"
+  },
+  "stocks": [
+    {
+      "name": "The Ring Lord 20 AWG \u00d7 7/64 in ID",
+      "wire_mm": 0.81,
+      "id_mm": 2.8,
+      "pitch_mm": [
+        2.527,
+        2.25625
+      ],
+      "outer_extent_mm": [
+        3.8715,
+        4.42
+      ],
+      "tilt_deg": 32,
+      "basis": "Calculated 4-in-1 open layout. Finished dimensions depend on the hang; pitches are unmeasured.",
+      "maillemaker_id": "20 AWG 7/64\"",
+      "relax": 1,
+      "materials": {
+        "Black": {
+          "supplier": "The Ring Lord",
+          "sku": "SX-MA-20764-BLAC",
+          "url": "https://theringlord.com/matte-anodized-aluminum-20ga-7-64-id-saw-cut/?sku=SX-MA-20764-BLAC",
+          "ringSize": "20 AWG 7/64\""
+        },
+        "Frost": {
+          "supplier": "The Ring Lord",
+          "sku": "SX-MA-20764-FROS",
+          "url": "https://theringlord.com/matte-anodized-aluminum-20ga-7-64-id-saw-cut/?sku=SX-MA-20764-FROS",
+          "ringSize": "20 AWG 7/64\""
+        },
+        "Dark Rose": {
+          "supplier": "The Ring Lord",
+          "sku": "SX-AA-20764-DKRS",
+          "url": "https://theringlord.com/anodized-aluminum-20ga-7-64-id-saw-cut/?sku=SX-AA-20764-DKRS",
+          "ringSize": "20 AWG 7/64\""
+        },
+        "Black Ice": {
+          "supplier": "The Ring Lord",
+          "sku": "SX-AA-20764-ICEB",
+          "url": "https://theringlord.com/anodized-aluminum-20ga-7-64-id-saw-cut/?sku=SX-AA-20764-ICEB",
+          "ringSize": "20 AWG 7/64\""
+        }
+      }
+    }
+  ],
+  "columns": [
+    35,
+    39,
+    43
+  ],
+  "margin": [
+    2,
+    2
+  ],
+  "threshold": 0.8
+}

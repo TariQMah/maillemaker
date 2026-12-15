@@ -1,0 +1,62 @@
+{
+  "palette": {
+    "silver": "#c9ccd1",
+    "black": "#1c1c20",
+    "red": "#cc221e",
+    "orange": "#f47813",
+    "yellow": "#ffd522"
+  },
+  "margin": [
+    2,
+    2
+  ],
+  "columns": [
+    41,
+    49,
+    57,
+    61,
+    65,
+    69,
+    73,
+    81,
+    93
+  ],
+  "threshold": 0.8,
+  "stocks": [
+    {
+      "name": "16 SWG \u00d7 1/4 in ID",
+      "pitch_mm": [
+        6.6,
+        4.8
+      ],
+      "outer_extent_mm": [
+        8.39,
+        9.6
+      ],
+      "id_mm": 6.4,
+      "wire_mm": 1.6,
+      "tilt_deg": 32,
+      "basis": "Model estimate in the stretched layout used for the reference; unmeasured.",
+      "maillemaker_id": "16 SWG 1/4\"",
+      "relax": 1
+    },
+    {
+      "name": "18 SWG \u00d7 3/16 in ID",
+      "pitch_mm": [
+        4.95,
+        3.6
+      ],
+      "outer_extent_mm": [
+        6.29,
+        7.2
+      ],
+      "id_mm": 4.8,
+      "wire_mm": 1.2,
+      "tilt_deg": 32,
+      "basis": "Model estimate in the stretched layout used for the reference; unmeasured.",
+      "maillemaker_id": "18 SWG 3/16\"",
+      "relax": 1
+    }
+  ],
+  "source_background": "#ffffff"
+}

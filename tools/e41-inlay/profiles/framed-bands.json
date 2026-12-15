@@ -1,0 +1,8 @@
+{
+  "palette": {"black":"#1c1c20","silver":"#c9ccd1","red":"#cc221e","orange":"#f47813","yellow":"#ffd522"},
+  "frame":"silver", "margin":[2.5,4], "art_aspect":2.93,
+  "fill_seed":"#ec3020", "min_chroma":65, "seed_radius":85,
+  "bands":[[0.333333,"red"],[0.666667,"orange"],[1,"yellow"]],
+  "columns":[41,49,57,61,65,69,73,81,93], "threshold":0.80,
+  "stocks":[{"name":"16 SWG × 1/4 in ID","pitch_mm":[6.6,4.8],"outer_extent_mm":[8.39,9.6],"id_mm":6.4,"wire_mm":1.6,"tilt_deg":32,"basis":"Model estimate in the stretched layout used for the reference; unmeasured.","maillemaker_id":"16 SWG 1/4\"","relax":1}]
+}

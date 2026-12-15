@@ -1,0 +1,7 @@
+node_modules/
+dist/
+local/
+.claude/
+.codex/
+__pycache__/
+project-handoff.md

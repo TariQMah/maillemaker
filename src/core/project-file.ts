@@ -1,0 +1,54 @@
+// Saved project file: everything needed to reopen a design as it was.
+import { z } from "zod";
+import type { Pattern } from "./pattern.ts";
+
+export const colorSchema = z.object({
+  stockBySize: z.record(z.string(),z.number().int().nonnegative()).optional(),
+  material: z.object({
+    ringSize: z.string(), supplier: z.string(), sku: z.string(),
+    url: z.url({ protocol: /^https?$/ }),
+  }).optional(),
+  name: z.string().max(60),
+  hex: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  stock: z.number().int().nonnegative().optional(),
+});
+
+export const patternSchema = z
+  .object({
+    referenceImage: z.string().max(2_000_000).regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/).optional(),
+    cols: z.number().int().min(2).max(1000),
+    rows: z.number().int().min(2).max(1000),
+    rowMode: z.enum(["equal", "alternating"]),
+    palette: z.array(colorSchema).min(1).max(64),
+    rings: z.array(z.number().int().min(-1)),
+    ringSizes: z.array(z.string()).min(1),
+    sizeIndex: z.array(z.number().int().min(0)),
+    relax: z.number().min(0).max(1),
+  })
+  .refine((p) => p.rings.length === p.cols * p.rows && p.sizeIndex.length === p.rings.length, "ring arrays don't match the grid size")
+  .refine((p) => p.rings.every((c) => c < p.palette.length), "a ring uses a color that isn't in the palette");
+
+export const projectSchema = z.object({
+  app: z.literal("maillemaker"),
+  version: z.literal(1),
+  pattern: patternSchema,
+  ringsPerHour: z.number().positive().optional(),
+  image: z
+    .object({
+      dataUrl: z.string(),
+      settings: z.record(z.string(), z.unknown()),
+    })
+    .optional(),
+});
+
+export type ProjectFile = z.infer<typeof projectSchema>;
+
+export function toProjectFile(pattern: Pattern, extra: Omit<ProjectFile, "app" | "version" | "pattern"> = {}): ProjectFile {
+  return { app: "maillemaker", version: 1, pattern, ...extra };
+}
+
+export function parseProjectFile(json: string): ProjectFile {
+  const result = projectSchema.safeParse(JSON.parse(json));
+  if (!result.success) throw new Error(`not a valid maillemaker project: ${result.error.issues[0]?.message ?? "unknown error"}`);
+  return result.data;
+}

@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>maillemaker</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=UnifrakturMaguntia&family=IM+Fell+English+SC&display=swap" />
+    <link rel="stylesheet" href="/src/app/style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <span class="brand">Maillemaker</span>
+      <div class="group">
+        <button id="btn-new">New</button>
+        <button id="btn-open">Open…</button>
+        <button id="btn-save" title="Save your design to a file">Save</button>
+        <input id="file-open" type="file" accept=".json,application/json" hidden />
+      </div>
+      <div class="group drafts" id="drafts" hidden>
+        <button id="view-mine" class="seg" title="Your design">Design</button>
+        <button id="view-claude" class="seg" title="A suggested version. Your design is untouched until you keep it.">Suggestion</button>
+        <button id="btn-adopt" class="accent" title="Replace your design with the suggestion (Undo goes back)">Keep suggestion</button>
+        <button id="btn-discard" title="Throw the suggestion away">Discard</button>
+      </div>
+      <span class="status" id="status"></span>
+    </header>
+
+    <aside class="panel left">
+      <section>
+        <h2><span class="step">I</span> Rings &amp; size</h2>
+        <label>Ring size
+          <select id="ring-size"></select>
+        </label>
+        <div class="hint" id="ring-info"></div>
+        <label>Size by
+          <select id="size-mode">
+            <option value="rings">rings</option>
+            <option value="in">inches</option>
+            <option value="cm">cm</option>
+          </select>
+        </label>
+        <div class="row2">
+          <label>Width <input id="size-w" type="number" min="1" step="any" /></label>
+          <label>Height <input id="size-h" type="number" min="1" step="any" /></label>
+        </div>
+        <details class="more"><summary>More options</summary>
+        <label class="inline"><input type="checkbox" id="allow-larger" /> Allow sheets larger than 15 in</label>
+        <label>Rows
+          <select id="row-mode">
+            <option value="equal">same length every row</option>
+            <option value="alternating">alternate n / n−1</option>
+          </select>
+        </label>
+        <label>Tight ↔ stretched <span class="hint" id="relax-val"></span>
+          <input id="relax" type="range" min="0" max="1" step="0.05" />
+        </label>
+        <p class="hint">Use "alternate" rows when you mirror a design, so both sides match exactly.</p>
+        </details>
+      </section>
+      <section>
+        <h2><span class="step">II</span> Picture</h2>
+        <div id="image-section"></div>
+        <details class="more" id="inlay-details"><summary>Auto-generate from a file</summary>
+        <form id="inlay-form">
+          <label>Artwork <input type="file" id="inlay-image" accept="image/png,image/jpeg,image/webp" required /></label>
+          <label>Ring stock and finishes<select id="inlay-stock"><option value="sheet" id="inlay-current">Current sheet</option><option value="compact">20 AWG 7/64″ · four Ring Lord finishes</option></select></label>
+          <div class="row2"><label>Width (in)<input id="inlay-width" type="number" min="0.1" step="0.1" max="60" value="15" required /></label>
+          <label>Height (in)<input id="inlay-height" type="number" min="0.1" step="0.1" max="60" value="15" required /></label></div>
+          <button id="generate-inlay" class="accent" type="submit">Generate</button>
+        </form>
+        <div class="btns review-actions"><button id="choose-inlay-project" class="small">Open a suggestion file…</button><button id="example-inlay" class="small">Example</button></div>
+        <input id="inlay-project" type="file" accept=".json" hidden />
+        <div id="inlay-feedback" class="hint" role="status"></div>
+        </details>
+      </section>
+      <section>
+        <h2><span class="step">III</span> Colors</h2>
+        <div id="palette"></div>
+        <button id="btn-add-color" class="small">+ color</button>
+      </section>
+    </aside>
+
+    <main class="stage">
+      <div id="viewport"></div>
+      <div class="toolbar" id="toolbar">
+        <span class="brush"><span class="dot big" id="brush-color"></span><span id="brush-name"></span></span>
+        <span class="sep"></span>
+        <button data-tool="brush" title="Brush (B)">Brush</button>
+        <button data-tool="fill" title="Fill (F)">Fill</button>
+        <button data-tool="pick" title="Eyedropper (I)">Pick</button>
+        <button data-tool="replace" title="Replace color (R): click a ring to swap every ring of that color">Replace</button>
+        <button data-tool="pan" title="Pan (H, or hold Space)">Pan</button>
+        <button data-tool="image" title="Move image (M): drag to move the overlay, Shift-drag to resize">Move image</button>
+        <span class="sep"></span>
+        <label class="inline" title="Brush and Fill also paint the mirrored rings">Mirror
+          <select id="mirror-mode">
+            <option value="off">Off</option>
+            <option value="x">Left ↔ right</option>
+            <option value="y">Top ↕ bottom</option>
+            <option value="xy">Quadrants</option>
+          </select>
+        </label>
+        <span class="sep"></span>
+        <button id="btn-undo" title="Undo (⌘Z)">Undo</button>
+        <button id="btn-redo" title="Redo (⇧⌘Z)">Redo</button>
+        <button id="btn-mirror-x" title="Flip left/right">Flip ↔</button>
+        <button id="btn-mirror-y" title="Flip top/bottom">Flip ↕</button>
+        <button id="btn-guides" title="Grid every 5 rings, bright white center lines, blue dashed quarter lines (G)">Guides</button>
+        <button id="btn-fit" title="Fit to view (0)">Fit</button>
+      </div>
+      <div class="viewhint">scroll to pan · ⌘/ctrl + scroll or pinch to zoom · Space-drag to pan</div>
+      <div class="busy" id="busy" hidden>solving ring layout…</div>
+    </main>
+
+    <aside class="panel right">
+      <section>
+        <img id="inlay-reference" alt="Source artwork for the current inlay" hidden />
+        <h2>Materials</h2>
+        <table class="counts" id="counts"></table>
+        <dl class="stats" id="stats"></dl>
+        <p id="size-warning" class="short" hidden>Estimated size exceeds the usual 15 × 15 in limit.</p>
+        <details><summary>Bright aluminum in your kit</summary>
+          <p class="hint">Starting bag estimates. A count entered for a finish takes precedence.</p>
+          <table class="counts"><tbody id="kit-stock-list"></tbody></table>
+        </details>
+        <label>Your speed (rings / hour)
+          <input id="rph" type="number" min="1" placeholder="time yourself, then enter" />
+        </label>
+      </section>
+      <section>
+        <h2>Export</h2>
+        <div class="btns">
+          <button id="btn-export-png">Preview PNG</button>
+          <button id="btn-export-chart">Printable chart</button>
+          <button id="btn-export-rows">Row list (.txt)</button>
+        </div>
+      </section>
+      <section>
+        <details class="more"><summary>Row-by-row assembly</summary>
+        <pre class="rows" id="rows"></pre>
+        </details>
+      </section>
+    </aside>
+    <script type="module" src="/src/app/main.ts"></script>
+  </body>
+</html>
