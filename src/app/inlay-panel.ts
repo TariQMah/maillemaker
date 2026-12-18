@@ -46,13 +46,6 @@ export function initInlayPanel() {
     try { await reviewInlay(parseProjectFile(await f.text())); feedback.textContent=f.name; }
     catch(e){showError(e);}
   };
-  get("example-inlay").onclick=async()=>{
-    try {
-      const resp=await fetch(`${import.meta.env.BASE_URL}examples/compact-lamb.maillemaker.json`);
-      if(!resp.ok) throw new Error("The lamb example could not be loaded.");
-      await reviewInlay(parseProjectFile(await resp.text())); feedback.textContent="Compact lamb portrait";
-    } catch(e){showError(e);}
-  };
   form.onsubmit=async event=>{
     event.preventDefault();
     const f=file.files?.[0]; if(!f) return;

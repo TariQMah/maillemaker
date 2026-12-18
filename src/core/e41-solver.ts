@@ -134,6 +134,48 @@ export function pickLayout(layouts: E41Layout[], relax: number): E41Layout {
   return layouts[Math.round(Math.min(1, Math.max(0, relax)) * (layouts.length - 1))];
 }
 
+/**
+ * Pick the valid E4-1 layout closest to independent horizontal (width) and vertical (height) stretch factors (0..1).
+ * Avoids the aspect-ratio jumping of sorting solely by sx*sy area.
+ */
+export function pickLayout2D(layouts: E41Layout[], stretchX: number, stretchY: number): E41Layout {
+  if (layouts.length <= 1) return layouts[0];
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const l of layouts) {
+    if (l.sx < minX) minX = l.sx;
+    if (l.sx > maxX) maxX = l.sx;
+    if (l.sy < minY) minY = l.sy;
+    if (l.sy > maxY) maxY = l.sy;
+  }
+  const spanX = Math.max(1e-6, maxX - minX);
+  const spanY = Math.max(1e-6, maxY - minY);
+  const tx = minX + Math.min(1, Math.max(0, stretchX)) * spanX;
+  const ty = minY + Math.min(1, Math.max(0, stretchY)) * spanY;
+  let best = layouts[0], bestD = Infinity;
+  for (const l of layouts) {
+    const dx = (l.sx - tx) / spanX;
+    const dy = (l.sy - ty) / spanY;
+    const d = dx * dx + dy * dy;
+    if (d < bestD) { bestD = d; best = l; }
+  }
+  return best;
+}
+
+/** Normalized (0..1) width and height stretch coordinates of a layout within a solved set. */
+export function layoutStretch2D(layouts: E41Layout[], l: E41Layout): { stretchX: number; stretchY: number } {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const x of layouts) {
+    if (x.sx < minX) minX = x.sx;
+    if (x.sx > maxX) maxX = x.sx;
+    if (x.sy < minY) minY = x.sy;
+    if (x.sy > maxY) maxY = x.sy;
+  }
+  return {
+    stretchX: maxX > minX ? (l.sx - minX) / (maxX - minX) : 0.5,
+    stretchY: maxY > minY ? (l.sy - minY) / (maxY - minY) : 0.5,
+  };
+}
+
 function normalize(v: Vec3): Vec3 {
   const l = Math.hypot(v[0], v[1], v[2]);
   return [v[0] / l, v[1] / l, v[2] / l];

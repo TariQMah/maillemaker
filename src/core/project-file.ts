@@ -24,6 +24,8 @@ export const patternSchema = z
     ringSizes: z.array(z.string()).min(1),
     sizeIndex: z.array(z.number().int().min(0)),
     relax: z.number().min(0).max(1),
+    stretchX: z.number().min(0).max(1).optional(),
+    stretchY: z.number().min(0).max(1).optional(),
   })
   .refine((p) => p.rings.length === p.cols * p.rows && p.sizeIndex.length === p.rings.length, "ring arrays don't match the grid size")
   .refine((p) => p.rings.every((c) => c < p.palette.length), "a ring uses a color that isn't in the palette");

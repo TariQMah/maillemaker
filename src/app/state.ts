@@ -1,9 +1,8 @@
-import { sheetSizeMm } from "../core/counts.ts";
-// App state: the user's design and Claude's draft (each with undo history), the solved layouts, and change listeners.
-import { pickLayout, type E41Layout } from "../core/e41-solver.ts";
+// App state: user's design and agent draft (each with undo history), solved layouts, and change listeners.
+import { pickLayout, pickLayout2D, type E41Layout } from "../core/e41-solver.ts";
 import type { MirrorMode } from "../core/edit.ts";
 import { commit, createHistory, redo, undo, type History } from "../core/history.ts";
-import { newPattern, type Pattern } from "../core/pattern.ts";
+import { newPattern, type PaletteColor, type Pattern } from "../core/pattern.ts";
 import { findRingSize } from "../core/ring-sizes.ts";
 import { getLayouts } from "./layouts.ts";
 
@@ -12,15 +11,36 @@ export type Tool = "brush" | "eraser" | "fill" | "pick" | "replace" | "pan" | "i
 export type ViewMode = "3d" | "2d";
 export type BackdropMode = "dark" | "slate" | "light";
 
+export const STARTER_PALETTE: PaletteColor[] = [
+  { name: "silver", hex: "#c9ccd1" },
+  { name: "black", hex: "#1c1c20" },
+  { name: "red", hex: "#c4161c" },
+  { name: "orange", hex: "#ec6a12" },
+  { name: "yellow", hex: "#f2c418" },
+  { name: "white", hex: "#f2f2f0" },
+];
+
+export function resolveLayout(layouts: E41Layout[], p: Pattern): E41Layout {
+  if (p.stretchX !== undefined && p.stretchY !== undefined) {
+    return pickLayout2D(layouts, p.stretchX, p.stretchY);
+  }
+  return pickLayout(layouts, p.relax);
+}
+
 export const state = {
-  docs: { mine: createHistory(newPattern({ cols: 20, rows: 20, ringSize: '16 SWG 1/4"' })), claude: null } as Record<DraftName, History<Pattern> | null>,
+  docs: {
+    mine: createHistory(
+      newPattern({ cols: 20, rows: 20, ringSize: '16 SWG 1/4"', palette: STARTER_PALETTE, background: 0 }),
+    ),
+    claude: null,
+  } as Record<DraftName, History<Pattern> | null>,
   view: "mine" as DraftName,
   layouts: null as E41Layout[] | null,
   layoutsFor: "",
   tool: "brush" as Tool,
   brushSize: 1,
   mirror: "off" as MirrorMode,
-  color: 1,
+  color: 1, // black ink on silver default sheet
   viewMode: "3d" as ViewMode,
   backdrop: "dark" as BackdropMode,
   highlightedRow: null as number | null,
@@ -37,7 +57,7 @@ export function current(draft: DraftName = state.view): Pattern {
 }
 
 export function layout(): E41Layout | null {
-  return state.layouts ? pickLayout(state.layouts, current().relax) : null;
+  return state.layouts ? resolveLayout(state.layouts, current()) : null;
 }
 
 let toastTimer = 0;
@@ -85,19 +105,7 @@ export async function refresh(): Promise<void> {
 }
 
 /** Replace a draft's pattern (one undo step) and redraw. Writing to Claude's draft switches the view to it. */
-export async function setPattern(next: Pattern, draft: DraftName = state.view, allowLarger = false): Promise<void> {
-  const before = current(draft);
-  const shapeChanged = next.cols !== before.cols || next.rows !== before.rows || next.rowMode !== before.rowMode ||
-    next.ringSizes[0] !== before.ringSizes[0] || next.relax !== before.relax;
-  if (shapeChanged && !allowLarger && !(document.getElementById("allow-larger") as HTMLInputElement).checked) {
-    const layouts = await getLayouts(findRingSize(next.ringSizes[0]));
-    if (!layouts.length) throw new Error("No modelled layout for this ring size.");
-    const bounds = sheetSizeMm(next, pickLayout(layouts, next.relax));
-    if (bounds.widthMm > 381 || bounds.heightMm > 381) {
-      throw new Error("Estimated sheet exceeds 15 × 15 in. Enable larger sheets in the Sheet tab to use this size.");
-    }
-  }
-
+export async function setPattern(next: Pattern, draft: DraftName = state.view, _allowLarger = true): Promise<void> {
   state.docs[draft] = commit(state.docs[draft] ?? createHistory(next), next);
   if (draft === "claude") state.view = "claude";
   await refresh();

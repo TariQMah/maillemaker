@@ -8,25 +8,21 @@
     <title>Maillemaker — Chainmaille Inlay Studio</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=UnifrakturMaguntia&family=IM+Fell+English+SC&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" />
     <link rel="stylesheet" href="/src/app/style.css" />
   </head>
   <body>
     <header class="topbar">
       <div class="topbar-left">
-        <button id="btn-drawer-left" class="icon-btn mobile-only" title="Design, Colors &amp; Image" aria-label="Toggle design panel">
+        <button id="btn-drawer-left" class="icon-btn mobile-only" title="Colors, Image &amp; Sheet" aria-label="Toggle design panel">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
         </button>
         <div class="brand" title="Maillemaker — European 4-in-1 Inlay Studio">
-          <svg class="brand-mark" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
-            <circle cx="9" cy="12" r="5.5" />
-            <circle cx="15" cy="12" r="5.5" stroke="var(--accent)" />
-          </svg>
-          <span>Maillemaker</span>
+          <span class="brand-wordmark">Maillemaker</span>
         </div>
         <div class="topbar-divider"></div>
         <div class="group file-actions">
-          <button id="btn-new" class="ghost-btn" title="New design">New</button>
+          <button id="btn-new" class="ghost-btn" title="New pattern">New</button>
           <button id="btn-open" class="ghost-btn" title="Open project file (.json)">Open</button>
           <button id="btn-save" class="ghost-btn" title="Save project (⌘S)">Save</button>
           <input id="file-open" type="file" accept=".json,application/json" hidden />
@@ -52,7 +48,7 @@
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13"/></svg>
           </button>
         </div>
-        <button id="btn-help" class="icon-btn" title="Shortcuts &amp; iPad Gestures (?)" aria-label="Shortcuts and help">
+        <button id="btn-help" class="icon-btn" title="Tutorial, Shortcuts &amp; iPad Gestures (?)" aria-label="Help and tutorial">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
         </button>
         <button id="btn-open-export" class="primary-btn" title="Export PNG, chart, or build list">Export</button>
@@ -84,23 +80,18 @@
 
           <div class="section-head">
             <h3>Palette</h3>
-            <div class="section-actions">
-              <button id="btn-toggle-presets" class="ghost-btn small" title="Add realistic anodized aluminum finishes">+ Metal</button>
-              <button id="btn-add-color" class="subtle-btn small" title="Add a custom color">+ Custom</button>
-            </div>
+            <button id="btn-add-color" class="subtle-btn small" title="Add a color swatch">+ Add color</button>
           </div>
-
-          <div id="metal-presets" class="presets-tray" hidden></div>
 
           <div class="palette-cols-header">
             <span></span>
-            <span>Finish</span>
+            <span>Color</span>
             <span>Stock</span>
-            <span>Hex</span>
+            <span>Pick</span>
             <span></span>
           </div>
           <div id="palette"></div>
-          <p class="hint">Click any swatch to paint. Keys <kbd>1</kbd>–<kbd>9</kbd> switch colors; <kbd>E</kbd> erases rings to gaps.</p>
+          <p class="hint">Tap a circle to paint with it, or tap its square swatch to pick any color. Keys <kbd>1</kbd>–<kbd>9</kbd> switch colors; <kbd>E</kbd> erases rings.</p>
         </div>
       </div>
 
@@ -111,10 +102,10 @@
             <summary>Auto-generate inlay (local solver)</summary>
             <form id="inlay-form" class="stack-sm">
               <label class="field">Artwork <input type="file" id="inlay-image" accept="image/png,image/jpeg,image/webp" required /></label>
-              <label class="field">Ring stock &amp; finishes
+              <label class="field">Ring stock
                 <select id="inlay-stock">
                   <option value="sheet" id="inlay-current">Current sheet</option>
-                  <option value="compact">20 AWG 7/64″ · four Ring Lord finishes</option>
+                  <option value="compact">20 AWG 7/64″ · compact stock</option>
                 </select>
               </label>
               <div class="row2">
@@ -125,7 +116,6 @@
             </form>
             <div class="btns review-actions">
               <button id="choose-inlay-project" class="subtle-btn small" type="button">Open draft…</button>
-              <button id="example-inlay" class="subtle-btn small" type="button">Load lamb example</button>
             </div>
             <input id="inlay-project" type="file" accept=".json" hidden />
             <div id="inlay-feedback" class="hint" role="status"></div>
@@ -166,7 +156,7 @@
           </div>
 
           <details class="card-details" open>
-            <summary>Weave &amp; tension</summary>
+            <summary>Weave layout &amp; drape</summary>
             <label class="field">Row alignment
               <select id="row-mode">
                 <option value="equal">Equal length every row</option>
@@ -174,11 +164,18 @@
               </select>
             </label>
             <label class="field">
-              <span class="field-row"><span>Weave tension</span><span class="mono-val" id="relax-val">relaxed</span></span>
-              <input id="relax" type="range" min="0" max="1" step="0.05" />
-              <span class="range-ends"><span>Tight</span><span>Stretched</span></span>
+              <span class="field-row"><span>Horizontal stretch (width)</span><span class="mono-val" id="stretch-x-val">50%</span></span>
+              <input id="stretch-x" type="range" min="0" max="1" step="0.05" value="0.5" />
+              <span class="range-ends"><span>Narrow</span><span>Wide</span></span>
             </label>
-            <label class="checkbox-field"><input type="checkbox" id="allow-larger" /> <span>Allow sheets larger than 15 × 15 in</span></label>
+            <label class="field">
+              <span class="field-row"><span>Vertical drape (height)</span><span class="mono-val" id="stretch-y-val">50%</span></span>
+              <input id="stretch-y" type="range" min="0" max="1" step="0.05" value="0.5" />
+              <span class="range-ends"><span>Compact</span><span>Hanging</span></span>
+            </label>
+            <input id="relax" type="hidden" value="0.5" />
+            <span id="relax-val" hidden></span>
+            <input type="checkbox" id="allow-larger" checked hidden />
           </details>
         </div>
       </div>
@@ -203,80 +200,84 @@
       <div class="drop-overlay" id="drop-overlay" hidden>
         <div class="drop-card">
           <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
-          <strong>Drop image to convert to rings</strong>
-          <span>Supports PNG, JPG, WebP · Auto-detects pixel art</span>
+          <strong>Drop image to crop &amp; pixelate into rings</strong>
+          <span>Supports PNG, JPG, WebP</span>
         </div>
       </div>
 
+      <!-- Two-Row Non-Scrolling Floating Toolbar -->
       <div class="toolbar-wrap">
         <div class="toolbar" id="toolbar" role="toolbar" aria-label="Canvas tools">
-          <button type="button" id="toolbar-color-btn" class="toolbar-color-btn" title="Choose brush color (keys 1–9)">
-            <span class="dot toolbar-dot" id="toolbar-color-dot"></span>
-            <span id="toolbar-color-name">Black</span>
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>
-          </button>
+          <div class="toolbar-row">
+            <button type="button" id="toolbar-color-btn" class="toolbar-color-btn" title="Choose brush color (keys 1–9)">
+              <span class="dot toolbar-dot" id="toolbar-color-dot"></span>
+              <span id="toolbar-color-name">Black</span>
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
 
-          <span class="sep"></span>
+            <span class="sep"></span>
 
-          <div class="tool-group">
-            <button data-tool="brush" class="tool-btn active" title="Brush (B) — Paint rings. Hold Shift for straight line">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 2 4 4-10 10H8v-4L18 2Z"/><path d="M3 21c1.5-1.5 2-3.5 3.5-5"/></svg>
-              <span>Brush</span>
-            </button>
-            <button data-tool="eraser" class="tool-btn" title="Gap / Eraser (E) — Remove rings for cut-outs and shaped edges">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>
-              <span>Gap</span>
-            </button>
-            <button data-tool="fill" class="tool-btn" title="Fill (F) — Fill a connected area with your active color">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 11-8-8-8.6 8.6a2 2 0 0 0 0 2.8l5.2 5.2c.8.8 2 .8 2.8 0L19 11Z"/><path d="m5 2 5 5"/><path d="M2 13h15"/><path d="M22 20a2 2 0 1 1-4 0c0-1.6 1.7-2.4 2-4 .3 1.6 2 2.4 2 4Z"/></svg>
-              <span>Fill</span>
-            </button>
-            <button data-tool="pick" class="tool-btn" title="Eyedropper (I) — Tap any ring to pick its color">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>
-              <span>Pick</span>
-            </button>
-            <button data-tool="replace" class="tool-btn" title="Recolor all (R) — Tap any ring to turn EVERY ring of that color on the sheet into your active color">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5"/><path d="M8 3H3v5"/><path d="M21 3 14 10"/><path d="M3 3l7 7"/><path d="M16 21h5v-5"/><path d="M8 21H3v-5"/><path d="m21 21-7-7"/><path d="m3 21 7-7"/></svg>
-              <span>Recolor</span>
-            </button>
-            <button data-tool="pan" class="tool-btn" title="Move view (H or hold Space) — Drag to slide the canvas around without painting">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.8-5.9-2.4L3.3 16a2 2 0 0 1 3-2.6L8 15"/></svg>
-              <span>Hand</span>
-            </button>
-            <button data-tool="image" id="tool-move-image" class="tool-btn" title="Move &amp; Resize Image (M) — Drag corners or pinch on iPad">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
-              <span>Image</span>
-            </button>
+            <div class="tool-group">
+              <button data-tool="brush" class="tool-btn active" title="Brush (B) — Paint rings. Hold Shift for straight line">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 2 4 4-10 10H8v-4L18 2Z"/><path d="M3 21c1.5-1.5 2-3.5 3.5-5"/></svg>
+                <span>Brush</span>
+              </button>
+              <button data-tool="eraser" class="tool-btn" title="Gap (E) — Remove rings for cut-outs and shaped edges">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>
+                <span>Gap</span>
+              </button>
+              <button data-tool="fill" class="tool-btn" title="Fill (F) — Paint-bucket fills a connected area">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 11-8-8-8.6 8.6a2 2 0 0 0 0 2.8l5.2 5.2c.8.8 2 .8 2.8 0L19 11Z"/><path d="m5 2 5 5"/><path d="M2 13h15"/><path d="M22 20a2 2 0 1 1-4 0c0-1.6 1.7-2.4 2-4 .3 1.6 2 2.4 2 4Z"/></svg>
+                <span>Fill</span>
+              </button>
+              <button data-tool="pick" class="tool-btn" title="Pick (I) — Tap any ring to copy its color">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>
+                <span>Pick</span>
+              </button>
+              <button data-tool="replace" class="tool-btn" title="Replace (R) — Replaces EVERY ring of the clicked color across the entire sheet">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5"/><path d="M8 3H3v5"/><path d="M21 3 14 10"/><path d="M3 3l7 7"/><path d="M16 21h5v-5"/><path d="M8 21H3v-5"/><path d="m21 21-7-7"/><path d="m3 21 7-7"/></svg>
+                <span>Replace</span>
+              </button>
+              <button data-tool="pan" class="tool-btn" title="Hand (H or hold Space) — Drag to move around the canvas without painting">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.8-5.9-2.4L3.3 16a2 2 0 0 1 3-2.6L8 15"/></svg>
+                <span>Hand</span>
+              </button>
+              <button data-tool="image" id="tool-move-image" class="tool-btn" title="Image (M) — Move &amp; resize tracing overlay (drag corners or pinch)">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+                <span>Image</span>
+              </button>
+            </div>
           </div>
 
-          <span class="sep"></span>
+          <div class="toolbar-row secondary">
+            <div class="tool-group compact" title="Brush size ([ and ] keys)">
+              <span class="toolbar-mini-label">Size</span>
+              <button type="button" class="size-btn active" data-brush-size="1" title="1 ring">1</button>
+              <button type="button" class="size-btn" data-brush-size="2" title="Medium (7 rings)">2</button>
+              <button type="button" class="size-btn" data-brush-size="3" title="Large (19 rings)">3</button>
+            </div>
 
-          <div class="tool-group compact" title="Brush size ([ and ] keys)">
-            <button type="button" class="size-btn active" data-brush-size="1" title="1 ring">1</button>
-            <button type="button" class="size-btn" data-brush-size="2" title="Medium (7 rings)">2</button>
-            <button type="button" class="size-btn" data-brush-size="3" title="Large (19 rings)">3</button>
-          </div>
+            <span class="sep"></span>
 
-          <span class="sep"></span>
+            <label class="mirror-select" title="Mirror strokes symmetrically">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="3" x2="12" y2="21" stroke-dasharray="2 2"/><path d="m7 8-4 4 4 4"/><path d="m17 8 4 4-4 4"/></svg>
+              <select id="mirror-mode" aria-label="Mirror mode">
+                <option value="off">Mirror: Off</option>
+                <option value="x">Left ↔ Right</option>
+                <option value="y">Top ↕ Bottom</option>
+                <option value="xy">Quadrants</option>
+              </select>
+            </label>
 
-          <label class="mirror-select" title="Mirror strokes symmetrically">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="3" x2="12" y2="21" stroke-dasharray="2 2"/><path d="m7 8-4 4 4 4"/><path d="m17 8 4 4-4 4"/></svg>
-            <select id="mirror-mode" aria-label="Mirror mode">
-              <option value="off">Mirror: Off</option>
-              <option value="x">Left ↔ Right</option>
-              <option value="y">Top ↕ Bottom</option>
-              <option value="xy">Quadrants</option>
-            </select>
-          </label>
+            <span class="sep"></span>
 
-          <span class="sep"></span>
-
-          <div class="tool-group">
-            <button id="btn-mirror-x" class="tool-btn icon-only" title="Flip pattern left/right" aria-label="Flip horizontally">↔</button>
-            <button id="btn-mirror-y" class="tool-btn icon-only" title="Flip pattern top/bottom" aria-label="Flip vertically">↕</button>
-            <button id="btn-guides" class="tool-btn" title="Toggle grid guides (G)">Guides</button>
-            <button id="btn-view-mode" class="tool-btn" title="Switch between 3D metal rings and 2D flat grid (V)">3D</button>
-            <button id="btn-backdrop" class="tool-btn icon-only" title="Cycle canvas backdrop brightness (helps see dark rings)" aria-label="Cycle backdrop">◐</button>
+            <div class="tool-group">
+              <button id="btn-mirror-x" class="tool-btn small-tool" title="Flip pattern left/right">Flip ↔</button>
+              <button id="btn-mirror-y" class="tool-btn small-tool" title="Flip pattern top/bottom">Flip ↕</button>
+              <button id="btn-guides" class="tool-btn small-tool" title="Toggle grid guides (G)">Guides</button>
+              <button id="btn-view-mode" class="tool-btn small-tool" title="Switch between 3D metal rings and 2D flat grid (V)">3D</button>
+              <button id="btn-backdrop" class="tool-btn small-tool" title="Change canvas background shade (helps see dark rings)">Backdrop</button>
+            </div>
           </div>
         </div>
 
@@ -323,7 +324,7 @@
           <img id="inlay-reference" alt="Source artwork for the current inlay" hidden />
           <div class="metrics-grid" id="stats-cards"></div>
           <dl class="stats" id="stats" hidden></dl>
-          <p id="size-warning" class="alert-warn" hidden>Estimated size exceeds 15 × 15 in.</p>
+          <p id="size-warning" class="alert-warn" hidden></p>
 
           <div class="section-head spaced"><h3>Ring breakdown</h3></div>
           <table class="counts" id="counts"></table>
@@ -362,32 +363,136 @@
       </div>
     </aside>
 
-    <!-- New Project Modal -->
+    <!-- New Pattern Modal (with Ring Size & Base Color defaulting to Silver) -->
     <dialog id="modal-new" class="studio-dialog">
       <div class="dialog-head">
         <h3>New Pattern</h3>
         <button type="button" class="icon-btn" data-close-dialog aria-label="Close">×</button>
       </div>
       <form id="form-new" class="dialog-body">
-        <div class="micro-label">Quick start templates</div>
+        <label class="field">Ring size
+          <select id="new-ring-size"></select>
+        </label>
+
+        <div class="micro-label spaced-sm">Quick size presets</div>
         <div class="template-grid">
-          <button type="button" class="template-card" data-tpl-cols="20" data-tpl-rows="20"><strong>20 × 20</strong><span>Pixel art patch</span></button>
-          <button type="button" class="template-card" data-tpl-cols="32" data-tpl-rows="32"><strong>32 × 32</strong><span>Sprite / emblem</span></button>
+          <button type="button" class="template-card" data-tpl-cols="20" data-tpl-rows="20"><strong>20 × 20</strong><span>Small patch / pixel art</span></button>
+          <button type="button" class="template-card" data-tpl-cols="32" data-tpl-rows="32"><strong>32 × 32</strong><span>Medium emblem</span></button>
           <button type="button" class="template-card" data-tpl-cols="40" data-tpl-rows="30"><strong>40 × 30</strong><span>Standard inlay</span></button>
           <button type="button" class="template-card" data-tpl-cols="60" data-tpl-rows="40"><strong>60 × 40</strong><span>Large wall piece</span></button>
         </div>
-        <div class="row2 spaced">
+
+        <div class="row2 spaced-sm">
           <label class="field">Columns (width)<input id="new-cols" type="number" min="2" max="200" value="20" required /></label>
           <label class="field">Rows (height)<input id="new-rows" type="number" min="2" max="200" value="20" required /></label>
         </div>
+
+        <label class="field">Starting base color
+          <select id="new-base-color"></select>
+        </label>
+
         <div class="dialog-foot">
-          <button type="button" id="btn-load-example" class="ghost-btn">Load lamb example</button>
-          <div class="group">
-            <button type="button" class="subtle-btn" data-close-dialog>Cancel</button>
-            <button type="submit" class="primary-btn">Create</button>
-          </div>
+          <button type="button" class="subtle-btn" data-close-dialog>Cancel</button>
+          <button type="submit" class="primary-btn">Create sheet</button>
         </div>
       </form>
+    </dialog>
+
+    <!-- Visual Image Crop & Pixelate Import Studio Modal -->
+    <dialog id="modal-image-import" class="studio-dialog studio-dialog-wide">
+      <div class="dialog-head">
+        <h3>Crop &amp; Pixelate Image</h3>
+        <button type="button" class="icon-btn" data-close-dialog aria-label="Close">×</button>
+      </div>
+      <div class="dialog-body import-studio-body">
+        <div class="import-col-left">
+          <div class="import-col-head">
+            <span class="micro-label">1. Drag corners to crop</span>
+            <div class="group">
+              <button type="button" id="imp-auto-trim" class="ghost-btn small">Auto-trim</button>
+              <button type="button" id="imp-reset-crop" class="ghost-btn small">Reset</button>
+            </div>
+          </div>
+          <div class="crop-stage" id="imp-crop-stage">
+            <canvas id="imp-crop-canvas"></canvas>
+            <div class="crop-rect" id="imp-crop-rect">
+              <button type="button" class="c-handle nw" data-chandle="nw" aria-label="Crop top left"></button>
+              <button type="button" class="c-handle ne" data-chandle="ne" aria-label="Crop top right"></button>
+              <button type="button" class="c-handle sw" data-chandle="sw" aria-label="Crop bottom left"></button>
+              <button type="button" class="c-handle se" data-chandle="se" aria-label="Crop bottom right"></button>
+            </div>
+          </div>
+
+          <div class="import-adjust-grid">
+            <label class="field">
+              <span class="field-row"><span>Brightness</span><span class="mono-val" id="imp-br-val">0</span></span>
+              <input id="imp-br" type="range" min="-100" max="100" value="0" />
+            </label>
+            <label class="field">
+              <span class="field-row"><span>Contrast</span><span class="mono-val" id="imp-ct-val">0</span></span>
+              <input id="imp-ct" type="range" min="-100" max="100" value="0" />
+            </label>
+            <label class="field">
+              <span class="field-row"><span>Saturation</span><span class="mono-val" id="imp-sat-val">0</span></span>
+              <input id="imp-sat" type="range" min="-100" max="100" value="0" />
+            </label>
+          </div>
+        </div>
+
+        <div class="import-col-right">
+          <div class="import-col-head">
+            <span class="micro-label">2. Pixelated ring preview</span>
+            <span class="mono-val" id="imp-preview-dims">20 × 20 rings</span>
+          </div>
+          <div class="pixel-preview-stage">
+            <canvas id="imp-pixel-canvas"></canvas>
+          </div>
+
+          <div class="micro-label spaced-sm">Recommended canvas sizes for this picture</div>
+          <div class="rec-sizes-grid" id="imp-rec-sizes"></div>
+
+          <div class="row2 spaced-sm">
+            <label class="field">Width (rings)<input id="imp-cols" type="number" min="4" max="200" value="20" /></label>
+            <label class="field">Height (rings)<input id="imp-rows" type="number" min="4" max="200" value="20" /></label>
+          </div>
+
+          <div class="import-colors-box">
+            <div class="segmented full" id="imp-color-mode">
+              <button type="button" class="seg active" data-imp-colors="extract">Pull main colors</button>
+              <button type="button" class="seg" data-imp-colors="palette">Use my palette</button>
+            </div>
+            <div id="imp-extract-row" class="spaced-sm">
+              <label class="field">
+                <span class="field-row"><span>Main colors</span><span class="mono-val" id="imp-color-count-val">5</span></span>
+                <input id="imp-color-count" type="range" min="2" max="10" value="5" />
+              </label>
+            </div>
+            <div class="imp-swatches-row" id="imp-swatches"></div>
+            <div class="row2 spaced-sm">
+              <label class="field">Background removal
+                <select id="imp-knockout">
+                  <option value="off">Keep original</option>
+                  <option value="edge">Remove outer border</option>
+                </select>
+              </label>
+              <label class="field">Dithering / Style
+                <select id="imp-style">
+                  <option value="crisp">Crisp blocks (logos/pixel art)</option>
+                  <option value="smooth">Smooth (average)</option>
+                  <option value="dither">Shaded (dithered)</option>
+                </select>
+              </label>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="dialog-foot import-foot">
+        <button type="button" class="subtle-btn" data-close-dialog>Cancel</button>
+        <div class="group">
+          <button type="button" id="imp-trace-only" class="ghost-btn">Place as tracing overlay only</button>
+          <button type="button" id="imp-apply" class="primary-btn">Apply to Rings</button>
+        </div>
+      </div>
     </dialog>
 
     <!-- Export Modal -->
@@ -422,20 +527,20 @@
     <!-- Help & Shortcuts Modal -->
     <dialog id="modal-help" class="studio-dialog">
       <div class="dialog-head">
-        <h3>Shortcuts &amp; iPad Gestures</h3>
+        <h3>Guide, Shortcuts &amp; iPad Gestures</h3>
         <button type="button" class="icon-btn" data-close-dialog aria-label="Close">×</button>
       </div>
       <div class="dialog-body">
         <div class="shortcuts-cols">
           <div>
-            <div class="micro-label">Desktop Keyboard</div>
+            <div class="micro-label">Tools &amp; Keyboard</div>
             <ul class="shortcut-list">
-              <li><span>Brush / Eraser</span><span><kbd>B</kbd> / <kbd>E</kbd></span></li>
-              <li><span>Fill / Pick / Swap</span><span><kbd>F</kbd> / <kbd>I</kbd> / <kbd>R</kbd></span></li>
-              <li><span>Pan / Move Image</span><span><kbd>H</kbd> / <kbd>M</kbd></span></li>
-              <li><span>Straight Line</span><span><kbd>Shift</kbd> + drag</span></li>
-              <li><span>Switch Color</span><span><kbd>1</kbd>–<kbd>9</kbd></span></li>
-              <li><span>Brush Size</span><span><kbd>[</kbd> / <kbd>]</kbd></span></li>
+              <li><span>Brush / Gap (eraser)</span><span><kbd>B</kbd> / <kbd>E</kbd></span></li>
+              <li><span>Fill (connected area)</span><span><kbd>F</kbd></span></li>
+              <li><span>Replace (whole sheet)</span><span><kbd>R</kbd></span></li>
+              <li><span>Pick color / Hand drag</span><span><kbd>I</kbd> / <kbd>H</kbd></span></li>
+              <li><span>Straight line</span><span><kbd>Shift</kbd> + drag</span></li>
+              <li><span>Switch color / Size</span><span><kbd>1</kbd>–<kbd>9</kbd> / <kbd>[</kbd><kbd>]</kbd></span></li>
               <li><span>Guides / 2D-3D / Fit</span><span><kbd>G</kbd> / <kbd>V</kbd> / <kbd>0</kbd></span></li>
               <li><span>Undo / Redo / Save</span><span><kbd>⌘Z</kbd> / <kbd>⇧⌘Z</kbd> / <kbd>⌘S</kbd></span></li>
             </ul>
@@ -446,10 +551,59 @@
               <li><span>Paint / Tool</span><span>1-finger drag</span></li>
               <li><span>Pan &amp; Zoom Canvas</span><span>2-finger pinch</span></li>
               <li><span>Move Image</span><span>Image tool + 1-finger</span></li>
-              <li><span>Resize Image</span><span>Drag corners or 2-finger pinch</span></li>
+              <li><span>Resize Image</span><span>Drag corners or pinch</span></li>
               <li><span>Undo</span><span>2-finger tap</span></li>
               <li><span>Redo</span><span>3-finger tap</span></li>
             </ul>
+          </div>
+        </div>
+        <div class="dialog-foot">
+          <button type="button" id="btn-replay-tutorial" class="subtle-btn">Replay welcome tutorial</button>
+          <button type="button" class="primary-btn" data-close-dialog>Done</button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Skippable Welcome Tutorial Modal -->
+    <dialog id="modal-tutorial" class="studio-dialog tutorial-dialog">
+      <div class="dialog-head">
+        <h3>Welcome to Maillemaker</h3>
+        <button type="button" class="ghost-btn small" id="tut-skip-top">Skip</button>
+      </div>
+      <div class="dialog-body">
+        <div class="tut-steps" id="tut-steps">
+          <div class="tut-step active" data-step="0">
+            <div class="tut-num">I · Your Forge</div>
+            <h4>Design European 4-in-1 inlays in real 3D metal</h4>
+            <p>You start with a <strong>20 × 20</strong> silver sheet of <strong>16 SWG 1/4"</strong> rings. Change your ring size, dimensions, or horizontal/vertical drape anytime in the <strong>Sheet</strong> tab or via <strong>New</strong>.</p>
+          </div>
+          <div class="tut-step" data-step="1">
+            <div class="tut-num">II · Painting &amp; Tools</div>
+            <h4>Colors &amp; tools are always at hand</h4>
+            <p>Tap the <strong>color pill</strong> in the top toolbar (or the swatches at the bottom) to switch colors. Use <strong>Brush</strong> to paint, <strong>Gap</strong> to cut out empty shapes, <strong>Fill</strong> to fill a connected area, <strong>Replace</strong> to swap every ring of a color across the whole sheet, and <strong>Hand</strong> to slide the view without painting.</p>
+          </div>
+          <div class="tut-step" data-step="2">
+            <div class="tut-num">III · Turn Pictures into Rings</div>
+            <h4>Crop, pixelate 1:1 &amp; pull main colors</h4>
+            <p>Upload or drop any image in the <strong>Image</strong> tab. You'll crop it visually, adjust tone, pick recommended ring dimensions for detail, and pull the main colors — converting it directly into a crisp ring-sized pixel grid before it hits the metal.</p>
+          </div>
+          <div class="tut-step" data-step="3">
+            <div class="tut-num">IV · Weave &amp; iPad Ready</div>
+            <h4>Track every row as you weave</h4>
+            <p>Check your ring counts in <strong>Materials</strong>, tap rows in the <strong>Weave Guide</strong> to highlight them on the sheet as you weave, and export printable charts or PNGs. On iPad: pinch to zoom or resize images, 2-finger tap to Undo, 3-finger tap to Redo.</p>
+          </div>
+        </div>
+        <div class="tut-dots" id="tut-dots">
+          <span class="tut-dot active"></span>
+          <span class="tut-dot"></span>
+          <span class="tut-dot"></span>
+          <span class="tut-dot"></span>
+        </div>
+        <div class="dialog-foot">
+          <button type="button" class="ghost-btn" id="tut-skip">Skip</button>
+          <div class="group">
+            <button type="button" class="subtle-btn" id="tut-prev" hidden>Back</button>
+            <button type="button" class="primary-btn" id="tut-next">Next</button>
           </div>
         </div>
       </div>

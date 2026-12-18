@@ -27,6 +27,8 @@ export interface Pattern {
   ringSizes: string[];
   sizeIndex: number[];
   relax: number;
+  stretchX?: number;
+  stretchY?: number;
 }
 
 export const DEFAULT_PALETTE: PaletteColor[] = paletteData.colors;
@@ -90,5 +92,5 @@ export function resized(p: Pattern, cols: number, rows: number, fill = 0, rowMod
       if (old !== EMPTY) next.rings[r * cols + c] = old;
     }
   }
-  return { ...next, referenceImage: p.referenceImage };
+  return { ...next, referenceImage: p.referenceImage, stretchX: p.stretchX, stretchY: p.stretchY };
 }

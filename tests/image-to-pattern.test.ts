@@ -5,8 +5,10 @@ import {
   extractPaletteFromPixels,
   fitPlacement,
   imageToPattern,
+  recommendGridSizes,
   type Pixels,
 } from "../src/core/image-to-pattern.ts";
+import { pickLayout2D, validE41Layouts } from "../src/core/e41-solver.ts";
 import { brushDisk, fillSheet } from "../src/core/edit.ts";
 import { EMPTY, newPattern, resized, rowLength, getRing } from "../src/core/pattern.ts";
 
@@ -186,5 +188,22 @@ describe("imageToPattern", () => {
     expect(brushDisk(base, { row: 10, col: 10 }, 3)).toHaveLength(19);
     const filled = fillSheet(base, RED);
     expect(filled.rings.every((c) => c === RED)).toBe(true);
+  });
+
+  it("recommendGridSizes returns current, recommended, and exact pixel art options", () => {
+    const img = image(20, 20, (x, y) => ((x + y) % 2 === 0 ? [20, 20, 24, 255] : [245, 245, 245, 255]));
+    const recs = recommendGridSizes(img, { x0: 0, y0: 0, w: 20, h: 20 }, layout, 40, 30, detectPixelArt(img));
+    expect(recs.some((r) => r.id === "current" && r.cols === 40 && r.rows === 30)).toBe(true);
+    expect(recs.some((r) => r.id === "pixel" && r.cols === 20 && r.rows === 20 && r.recommended)).toBe(true);
+  });
+
+  it("pickLayout2D separates horizontal stretch from vertical drape monotonically", () => {
+    const all = validE41Layouts(6.35, 1.63);
+    const narrow = pickLayout2D(all, 0, 0.5);
+    const wide = pickLayout2D(all, 1, 0.5);
+    expect(wide.sx).toBeGreaterThan(narrow.sx);
+    const compact = pickLayout2D(all, 0.5, 0);
+    const hanging = pickLayout2D(all, 0.5, 1);
+    expect(hanging.sy).toBeGreaterThan(compact.sy);
   });
 });

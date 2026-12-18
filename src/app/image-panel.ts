@@ -1,6 +1,8 @@
-// Image → pattern studio with 1:1 Pixel Grid mode, pixel-art auto-detection, palette extraction,
-// and iPad-friendly move/resize controls (corner handles, pinch, and scale slider).
+// Image Studio: visual drag-to-crop + live ring-grid pixelation modal, smart detail size recommendations,
+// main-color extraction, and iPad-friendly tracing overlay move/resize controls.
+import { sheetSizeMm } from "../core/counts.ts";
 import {
+  cropBox,
   DEFAULT_IMAGE_SETTINGS,
   detectPixelArt,
   extractPaletteFromPixels,
@@ -8,21 +10,19 @@ import {
   gridForImage,
   imagePlacement,
   imageToPattern,
+  recommendGridSizes,
   type ImageSettings,
   type PixelArtInfo,
   type Pixels,
 } from "../core/image-to-pattern.ts";
 import { contentCrop } from "../core/image-labels.ts";
-import { EMPTY, resized, rowLength, type Pattern } from "../core/pattern.ts";
+import { EMPTY, newPattern, resized, rowLength, type PaletteColor, type Pattern } from "../core/pattern.ts";
 import { imageHooks } from "./files.ts";
 import type { Preview } from "./preview.ts";
 import { current, layout, onRefresh, setPattern, setStatus, state, type DraftName } from "./state.ts";
 
-export type StudioPreset = "grid" | "artwork" | "photo";
-
 const MAX_SIDE = 1200;
 let settings: ImageSettings = structuredClone(DEFAULT_IMAGE_SETTINGS);
-let studioMode: StudioPreset = "artwork";
 let source: { dataUrl: string; img: HTMLImageElement; pixels: Pixels; hasAlpha: boolean; pixelArt: PixelArtInfo } | null = null;
 let converted = false;
 const overlay = { show: false, opacity: 0.45 };
@@ -30,6 +30,21 @@ let section: HTMLElement | null = null;
 let preview: Preview | null = null;
 let onActivateMoveTool: (() => void) | null = null;
 let onOpenImageTab: (() => void) | null = null;
+
+// Import Studio modal state
+const imp = {
+  crop: { left: 0, top: 0, right: 0, bottom: 0 },
+  adjust: { brightness: 0, contrast: 0, saturation: 0 },
+  cols: 20,
+  rows: 20,
+  colorMode: "extract" as "extract" | "palette",
+  colorCount: 5,
+  knockout: "off" as "off" | "edge",
+  style: "crisp" as "crisp" | "smooth" | "dither",
+  extractedPalette: [] as PaletteColor[],
+  stageBox: { x: 0, y: 0, w: 1, h: 1 }, // drawn image rect inside #imp-crop-stage
+};
+let modalInitialized = false;
 
 export function registerImagePanelHooks(opts: {
   onActivateMoveTool: () => void;
@@ -73,42 +88,21 @@ export async function loadImage(dataUrl: string, keepSettings = false): Promise<
   source = { dataUrl, img, pixels, hasAlpha, pixelArt };
 
   if (!keepSettings) {
-    // Fresh image always resets stale crop & placement!
-    if (pixelArt.isPixelArt) {
-      studioMode = "grid";
-      settings = {
-        ...structuredClone(DEFAULT_IMAGE_SETTINGS),
-        mapping: "grid",
-        fit: "stretch",
-        place: null,
-        knockout: false,
-        knockoutMode: "edge",
-        transparent: hasAlpha ? "empty" : "white",
-        sampling: "mode",
-        detail: 1,
-        removeLone: false,
-      };
-    } else {
-      studioMode = "artwork";
-      settings = {
-        ...structuredClone(DEFAULT_IMAGE_SETTINGS),
-        mapping: "physical",
-        fit: "contain",
-        place: null,
-        knockout: true,
-        knockoutMode: "edge",
-        transparent: hasAlpha ? "background" : "white",
-        sampling: "mode",
-        detail: 2,
-        removeLone: true,
-      };
-    }
-  } else {
-    studioMode = settings.mapping === "grid" ? "grid" : settings.sampling === "average" ? "photo" : "artwork";
+    settings = {
+      ...structuredClone(DEFAULT_IMAGE_SETTINGS),
+      mapping: "grid",
+      fit: "stretch",
+      place: null,
+      knockout: false,
+      knockoutMode: "edge",
+      transparent: hasAlpha ? "empty" : "white",
+      sampling: "mode",
+      detail: 1,
+      removeLone: false,
+    };
   }
-
   converted = false;
-  overlay.show = true;
+  overlay.show = !keepSettings ? false : overlay.show;
   render();
   updateOverlay();
 }
@@ -121,15 +115,445 @@ export async function loadImageFile(file: File): Promise<void> {
     reader.readAsDataURL(file);
   });
   await loadImage(dataUrl);
-  onOpenImageTab?.();
-  if (source?.pixelArt.isPixelArt) {
-    setStatus(`Loaded ${source.pixelArt.suggestedCols}×${source.pixelArt.suggestedRows} pixel art — tap Convert or Match Canvas!`);
-  } else {
-    setStatus(`Loaded ${file.name}`);
+  openImportStudio();
+}
+
+// ---------- Visual Crop & Pixelate Import Studio Modal ----------
+
+function initImportStudioModal(): void {
+  if (modalInitialized) return;
+  modalInitialized = true;
+
+  const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+  const stage = $("imp-crop-stage");
+  const cropRectEl = $("imp-crop-rect");
+
+  // Interactive crop box dragging & 4 corner handles (Mouse + iPad Touch!)
+  type DragKind = "move" | "nw" | "ne" | "sw" | "se";
+  let cropDrag: {
+    kind: DragKind;
+    startX: number;
+    startY: number;
+    startCrop: { left: number; top: number; right: number; bottom: number };
+  } | null = null;
+
+  const beginCropDrag = (kind: DragKind, e: PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch {}
+    cropDrag = { kind, startX: e.clientX, startY: e.clientY, startCrop: { ...imp.crop } };
+  };
+
+  cropRectEl.addEventListener("pointerdown", (e) => {
+    if ((e.target as HTMLElement).closest(".c-handle")) return;
+    beginCropDrag("move", e);
+  });
+  cropRectEl.querySelectorAll<HTMLElement>(".c-handle").forEach((h) => {
+    const kind = h.dataset.chandle as DragKind;
+    h.addEventListener("pointerdown", (e) => beginCropDrag(kind, e));
+  });
+
+  const onMoveCrop = (e: PointerEvent) => {
+    if (!cropDrag) return;
+    e.preventDefault();
+    const { w, h } = imp.stageBox;
+    const dx = (e.clientX - cropDrag.startX) / Math.max(1, w);
+    const dy = (e.clientY - cropDrag.startY) / Math.max(1, h);
+    const sc = cropDrag.startCrop;
+    const minSpan = 0.08;
+    if (cropDrag.kind === "move") {
+      const cw = 1 - sc.left - sc.right;
+      const ch = 1 - sc.top - sc.bottom;
+      const left = Math.min(1 - cw, Math.max(0, sc.left + dx));
+      const top = Math.min(1 - ch, Math.max(0, sc.top + dy));
+      imp.crop = { left, top, right: 1 - cw - left, bottom: 1 - ch - top };
+    } else {
+      let { left, top, right, bottom } = sc;
+      if (cropDrag.kind.includes("w")) left = Math.min(1 - right - minSpan, Math.max(0, sc.left + dx));
+      if (cropDrag.kind.includes("e")) right = Math.min(1 - left - minSpan, Math.max(0, sc.right - dx));
+      if (cropDrag.kind.includes("n")) top = Math.min(1 - bottom - minSpan, Math.max(0, sc.top + dy));
+      if (cropDrag.kind.includes("s")) bottom = Math.min(1 - top - minSpan, Math.max(0, sc.bottom - dy));
+      imp.crop = { left, top, right, bottom };
+    }
+    syncCropOverlayBox();
+    scheduleImportPreview(true);
+  };
+
+  const endCrop = () => {
+    if (!cropDrag) return;
+    cropDrag = null;
+    refreshImportRecommendations();
+    updateImportPixelPreview();
+  };
+
+  stage.addEventListener("pointermove", onMoveCrop);
+  stage.addEventListener("pointerup", endCrop);
+  stage.addEventListener("pointercancel", endCrop);
+
+  // Auto-trim & Reset crop
+  $("imp-auto-trim").onclick = () => {
+    if (!source) return;
+    const px = source.pixels;
+    imp.crop = contentCrop({
+      width: px.width,
+      height: px.height,
+      data: px.data,
+      crop: { x0: 0, y0: 0, w: px.width, h: px.height },
+      adjust: imp.adjust,
+    });
+    syncCropOverlayBox();
+    refreshImportRecommendations();
+    updateImportPixelPreview();
+  };
+  $("imp-reset-crop").onclick = () => {
+    imp.crop = { left: 0, top: 0, right: 0, bottom: 0 };
+    syncCropOverlayBox();
+    refreshImportRecommendations();
+    updateImportPixelPreview();
+  };
+
+  // Tone sliders
+  const bindRange = (id: string, valId: string, key: "brightness" | "contrast" | "saturation") => {
+    const inp = $<HTMLInputElement>(id);
+    inp.oninput = () => {
+      imp.adjust[key] = Number(inp.value);
+      $(valId).textContent = `${imp.adjust[key] > 0 ? "+" : ""}${imp.adjust[key]}`;
+      drawImportCropCanvas();
+      scheduleImportPreview(false);
+    };
+  };
+  bindRange("imp-br", "imp-br-val", "brightness");
+  bindRange("imp-ct", "imp-ct-val", "contrast");
+  bindRange("imp-sat", "imp-sat-val", "saturation");
+
+  // Dimensions inputs
+  const onDimsInput = () => {
+    imp.cols = Math.max(4, Math.min(200, Math.round(Number($<HTMLInputElement>("imp-cols").value) || 20)));
+    imp.rows = Math.max(4, Math.min(200, Math.round(Number($<HTMLInputElement>("imp-rows").value) || 20)));
+    syncRecActive();
+    scheduleImportPreview(false);
+  };
+  $<HTMLInputElement>("imp-cols").oninput = onDimsInput;
+  $<HTMLInputElement>("imp-rows").oninput = onDimsInput;
+
+  // Color source toggle
+  document.querySelectorAll<HTMLButtonElement>("#imp-color-mode [data-imp-colors]").forEach((btn) => {
+    btn.onclick = () => {
+      imp.colorMode = btn.dataset.impColors as "extract" | "palette";
+      syncImportColorControls();
+      updateImportPixelPreview();
+    };
+  });
+
+  $<HTMLInputElement>("imp-color-count").oninput = (e) => {
+    imp.colorCount = Number((e.target as HTMLInputElement).value);
+    $("imp-color-count-val").textContent = String(imp.colorCount);
+    recomputeExtractedPalette();
+    updateImportPixelPreview();
+  };
+
+  $<HTMLSelectElement>("imp-knockout").onchange = (e) => {
+    imp.knockout = (e.target as HTMLSelectElement).value as "off" | "edge";
+    updateImportPixelPreview();
+  };
+
+  $<HTMLSelectElement>("imp-style").onchange = (e) => {
+    imp.style = (e.target as HTMLSelectElement).value as "crisp" | "smooth" | "dither";
+    updateImportPixelPreview();
+  };
+
+  // Apply to Rings!
+  $("imp-apply").onclick = async () => {
+    if (!source || !layout()) return;
+    const dlg = $<HTMLDialogElement>("modal-image-import");
+    const basePalette = imp.colorMode === "extract" && imp.extractedPalette.length ? imp.extractedPalette : current().palette;
+    const cur = current();
+    const targetPattern = newPattern({
+      cols: imp.cols,
+      rows: imp.rows,
+      rowMode: cur.rowMode,
+      ringSize: cur.ringSizes[0],
+      palette: basePalette,
+      background: 0,
+      relax: cur.relax,
+    });
+    targetPattern.stretchX = cur.stretchX;
+    targetPattern.stretchY = cur.stretchY;
+
+    settings = buildImportSettings();
+    const result = imageToPattern(source.pixels, targetPattern, layout()!, settings);
+    converted = true;
+    overlay.show = false;
+    await setPattern(result);
+    dlg.close();
+    render();
+    updateOverlay();
+    onOpenImageTab?.();
+    setStatus(`Pixelated & applied onto ${imp.cols} × ${imp.rows} rings`);
+  };
+
+  // Tracing overlay only
+  $("imp-trace-only").onclick = () => {
+    if (!source) return;
+    const dlg = $<HTMLDialogElement>("modal-image-import");
+    settings = {
+      ...buildImportSettings(),
+      mapping: "physical",
+      fit: "contain",
+      place: null,
+    };
+    overlay.show = true;
+    dlg.close();
+    render();
+    updateOverlay();
+    onOpenImageTab?.();
+    setStatus("Placed image as tracing overlay — use Image tool to move or resize");
+  };
+}
+
+function buildImportSettings(): ImageSettings {
+  return {
+    ...structuredClone(DEFAULT_IMAGE_SETTINGS),
+    mapping: "grid",
+    fit: "stretch",
+    place: null,
+    crop: { ...imp.crop },
+    adjust: { ...imp.adjust },
+    colorMode: "palette",
+    allowed: [],
+    background: 0,
+    knockout: imp.knockout === "edge",
+    knockoutMode: "edge",
+    transparent: source?.hasAlpha ? "empty" : "white",
+    sampling: imp.style === "crisp" ? "mode" : "average",
+    detail: 1,
+    dither: imp.style === "dither" ? "diffusion" : "none",
+    removeLone: false,
+    minRegion: 0,
+    thinLines: 0,
+    outlines: [],
+    outlineInto: -1,
+  };
+}
+
+function recomputeExtractedPalette(): void {
+  if (!source) return;
+  const box = cropBox(source.pixels, { ...DEFAULT_IMAGE_SETTINGS, crop: imp.crop });
+  imp.extractedPalette = extractPaletteFromPixels(source.pixels, imp.colorCount, box);
+  renderImportSwatches();
+}
+
+function renderImportSwatches(): void {
+  const box = document.getElementById("imp-swatches");
+  if (!box) return;
+  box.replaceChildren();
+  const pal = imp.colorMode === "extract" ? imp.extractedPalette : current().palette;
+  for (const c of pal) {
+    const dot = el("span", { className: "dot" });
+    dot.style.background = c.hex;
+    box.append(el("span", { className: "imp-swatch-chip" }, dot, c.name));
   }
 }
 
-/** World rectangle (top-left x0,y0; size w×h mm) of the cropped image on the sheet. */
+function syncImportColorControls(): void {
+  document.querySelectorAll<HTMLButtonElement>("#imp-color-mode [data-imp-colors]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.impColors === imp.colorMode);
+  });
+  const extractRow = document.getElementById("imp-extract-row");
+  if (extractRow) extractRow.hidden = imp.colorMode !== "extract";
+  renderImportSwatches();
+}
+
+function drawImportCropCanvas(): void {
+  if (!source) return;
+  const stage = document.getElementById("imp-crop-stage");
+  const canvas = document.getElementById("imp-crop-canvas") as HTMLCanvasElement | null;
+  if (!stage || !canvas) return;
+  const { img } = source;
+  const stageW = Math.max(200, stage.clientWidth || 360);
+  const stageH = Math.max(150, stage.clientHeight || 270);
+  const scale = Math.min(stageW / img.width, stageH / img.height);
+  const drawW = Math.max(1, Math.round(img.width * scale));
+  const drawH = Math.max(1, Math.round(img.height * scale));
+  canvas.width = drawW;
+  canvas.height = drawH;
+  canvas.style.width = `${drawW}px`;
+  canvas.style.height = `${drawH}px`;
+  const g = canvas.getContext("2d")!;
+  g.imageSmoothingEnabled = !source.pixelArt.isPixelArt;
+  g.filter = `brightness(${100 + imp.adjust.brightness}%) contrast(${100 + imp.adjust.contrast}%) saturate(${100 + imp.adjust.saturation}%)`;
+  g.drawImage(img, 0, 0, drawW, drawH);
+
+  imp.stageBox = {
+    x: (stageW - drawW) / 2,
+    y: (stageH - drawH) / 2,
+    w: drawW,
+    h: drawH,
+  };
+  syncCropOverlayBox();
+}
+
+function syncCropOverlayBox(): void {
+  const rect = document.getElementById("imp-crop-rect");
+  if (!rect) return;
+  const { x, y, w, h } = imp.stageBox;
+  const left = x + imp.crop.left * w;
+  const top = y + imp.crop.top * h;
+  const width = Math.max(16, (1 - imp.crop.left - imp.crop.right) * w);
+  const height = Math.max(16, (1 - imp.crop.top - imp.crop.bottom) * h);
+  rect.style.left = `${left}px`;
+  rect.style.top = `${top}px`;
+  rect.style.width = `${width}px`;
+  rect.style.height = `${height}px`;
+}
+
+function refreshImportRecommendations(): void {
+  const box = document.getElementById("imp-rec-sizes");
+  const l = layout();
+  if (!box || !source || !l) return;
+  const cur = current();
+  const cBox = cropBox(source.pixels, { ...DEFAULT_IMAGE_SETTINGS, crop: imp.crop });
+  const recs = recommendGridSizes(source.pixels, cBox, l, cur.cols, cur.rows, source.pixelArt);
+  box.replaceChildren();
+  for (const r of recs) {
+    const tmp = { cols: r.cols, rows: r.rows, rowMode: cur.rowMode, ringSizes: cur.ringSizes } as Pattern;
+    const sz = sheetSizeMm(tmp, l);
+    const inches = `${(sz.widthMm / 25.4).toFixed(1)}×${(sz.heightMm / 25.4).toFixed(1)} in`;
+    const title = el("strong", {}, `${r.cols} × ${r.rows}`);
+    if (r.recommended) title.append(el("span", { className: "rec-badge", textContent: "Best" }));
+    const btn = el(
+      "button",
+      {
+        type: "button",
+        className: "rec-size-btn" + (r.cols === imp.cols && r.rows === imp.rows ? " active" : ""),
+      },
+      title,
+      el("span", { textContent: `${r.label} · ${inches}` }),
+      el("span", { textContent: r.note }),
+    );
+    btn.dataset.recCols = String(r.cols);
+    btn.dataset.recRows = String(r.rows);
+    btn.onclick = () => {
+      imp.cols = r.cols;
+      imp.rows = r.rows;
+      (document.getElementById("imp-cols") as HTMLInputElement).value = String(r.cols);
+      (document.getElementById("imp-rows") as HTMLInputElement).value = String(r.rows);
+      syncRecActive();
+      updateImportPixelPreview();
+    };
+    box.append(btn);
+  }
+}
+
+function syncRecActive(): void {
+  document.querySelectorAll<HTMLElement>("#imp-rec-sizes .rec-size-btn").forEach((b) => {
+    b.classList.toggle("active", Number(b.dataset.recCols) === imp.cols && Number(b.dataset.recRows) === imp.rows);
+  });
+}
+
+let impTimer = 0;
+function scheduleImportPreview(reextract: boolean): void {
+  clearTimeout(impTimer);
+  impTimer = window.setTimeout(() => {
+    if (reextract && imp.colorMode === "extract") recomputeExtractedPalette();
+    updateImportPixelPreview();
+  }, 55);
+}
+
+function updateImportPixelPreview(): void {
+  const canvas = document.getElementById("imp-pixel-canvas") as HTMLCanvasElement | null;
+  const dimsLabel = document.getElementById("imp-preview-dims");
+  const l = layout();
+  if (!canvas || !source || !l) return;
+  if (dimsLabel) dimsLabel.textContent = `${imp.cols} × ${imp.rows} rings`;
+
+  const pal = imp.colorMode === "extract" && imp.extractedPalette.length ? imp.extractedPalette : current().palette;
+  const cur = current();
+  const target = newPattern({
+    cols: imp.cols,
+    rows: imp.rows,
+    rowMode: cur.rowMode,
+    ringSize: cur.ringSizes[0],
+    palette: pal,
+    background: 0,
+    relax: cur.relax,
+  });
+  const s = buildImportSettings();
+  const pat = imageToPattern(source.pixels, target, l, s);
+
+  // Render crisp 1:1 pixelated ring preview matching actual ring cell aspect ratio
+  const ratio = l.sy / l.sx;
+  const maxDim = 280;
+  const cellX = Math.max(2, Math.floor(maxDim / Math.max(pat.cols + 0.5, pat.rows * ratio)));
+  const cellY = Math.max(2, Math.round(cellX * ratio));
+  canvas.width = Math.ceil((pat.cols + 0.5) * cellX);
+  canvas.height = Math.max(1, pat.rows * cellY);
+  const g = canvas.getContext("2d")!;
+  g.fillStyle = "#0b0a0e";
+  g.fillRect(0, 0, canvas.width, canvas.height);
+
+  for (let r = 0; r < pat.rows; r++) {
+    for (let c = 0; c < rowLength(pat, r); c++) {
+      const v = pat.rings[r * pat.cols + c];
+      if (v === EMPTY) continue;
+      g.fillStyle = pat.palette[v]?.hex ?? "#f0f";
+      const x = c * cellX + (r % 2) * (cellX / 2);
+      const y = r * cellY;
+      g.fillRect(x, y, Math.max(1, cellX - 0.5), Math.max(1, cellY - 0.5));
+    }
+  }
+}
+
+export function openImportStudio(): void {
+  if (!source) return;
+  initImportStudioModal();
+  const dlg = document.getElementById("modal-image-import") as HTMLDialogElement | null;
+  if (!dlg) return;
+
+  const cur = current();
+  imp.crop = { ...settings.crop };
+  imp.adjust = { ...settings.adjust };
+  // Default dimensions: if pixel art matches nicely, default to pixel art dims; else start at current canvas dims
+  if (source.pixelArt.isPixelArt && source.pixelArt.suggestedCols <= 128 && source.pixelArt.suggestedRows <= 128) {
+    imp.cols = source.pixelArt.suggestedCols;
+    imp.rows = source.pixelArt.suggestedRows;
+    imp.colorCount = Math.max(2, Math.min(8, source.pixelArt.uniqueColors || 5));
+    imp.style = "crisp";
+  } else {
+    imp.cols = cur.cols;
+    imp.rows = cur.rows;
+    imp.colorCount = 5;
+    imp.style = "crisp";
+  }
+  imp.colorMode = "extract";
+  imp.knockout = "off";
+
+  // Sync form inputs
+  (document.getElementById("imp-br") as HTMLInputElement).value = String(imp.adjust.brightness);
+  (document.getElementById("imp-ct") as HTMLInputElement).value = String(imp.adjust.contrast);
+  (document.getElementById("imp-sat") as HTMLInputElement).value = String(imp.adjust.saturation);
+  document.getElementById("imp-br-val")!.textContent = String(imp.adjust.brightness);
+  document.getElementById("imp-ct-val")!.textContent = String(imp.adjust.contrast);
+  document.getElementById("imp-sat-val")!.textContent = String(imp.adjust.saturation);
+  (document.getElementById("imp-cols") as HTMLInputElement).value = String(imp.cols);
+  (document.getElementById("imp-rows") as HTMLInputElement).value = String(imp.rows);
+  (document.getElementById("imp-color-count") as HTMLInputElement).value = String(imp.colorCount);
+  document.getElementById("imp-color-count-val")!.textContent = String(imp.colorCount);
+  (document.getElementById("imp-knockout") as HTMLSelectElement).value = imp.knockout;
+  (document.getElementById("imp-style") as HTMLSelectElement).value = imp.style;
+
+  if (!dlg.open) dlg.showModal();
+  requestAnimationFrame(() => {
+    drawImportCropCanvas();
+    recomputeExtractedPalette();
+    syncImportColorControls();
+    refreshImportRecommendations();
+    updateImportPixelPreview();
+  });
+}
+
+// ---------- Tracing Overlay & Touch Move/Resize Helpers ----------
+
 export function getOverlayWorldRect(): { x0: number; y0: number; w: number; h: number } | null {
   const l = layout();
   if (!source || !l) return null;
@@ -142,7 +566,6 @@ export function getOverlayWorldRect(): { x0: number; y0: number; w: number; h: n
   };
 }
 
-/** Sync the 4 touch-friendly corner resize handles over the 3D viewport when Move Image tool is active. */
 export function syncTransformOverlay(): void {
   const wrap = document.getElementById("transform-overlay");
   const box = document.getElementById("transform-box");
@@ -161,17 +584,12 @@ export function syncTransformOverlay(): void {
   }
   const tl = preview.worldToLocal(rect.x0, rect.y0);
   const br = preview.worldToLocal(rect.x0 + rect.w, rect.y0 - rect.h);
-  const left = Math.min(tl.x, br.x);
-  const top = Math.min(tl.y, br.y);
-  const width = Math.max(12, Math.abs(br.x - tl.x));
-  const height = Math.max(12, Math.abs(br.y - tl.y));
-  box.style.left = `${left}px`;
-  box.style.top = `${top}px`;
-  box.style.width = `${width}px`;
-  box.style.height = `${height}px`;
+  box.style.left = `${Math.min(tl.x, br.x)}px`;
+  box.style.top = `${Math.min(tl.y, br.y)}px`;
+  box.style.width = `${Math.max(12, Math.abs(br.x - tl.x))}px`;
+  box.style.height = `${Math.max(12, Math.abs(br.y - tl.y))}px`;
 }
 
-/** Tracing overlay: the cropped image placed exactly where the converter maps it. */
 export function updateOverlay(): void {
   if (!preview) return;
   const l = layout();
@@ -180,7 +598,6 @@ export function updateOverlay(): void {
     syncTransformOverlay();
     return;
   }
-  // Always show overlay while actively using the Move/Resize Image tool
   const shouldShow = overlay.show || state.tool === "image";
   if (!shouldShow) {
     preview.setOverlay(null);
@@ -197,7 +614,6 @@ export function updateOverlay(): void {
   syncTransformOverlay();
 }
 
-/** Move (mm) and/or scale the placed image, keeping its center fixed when scaling. Live preview only; call commitImageMove after. */
 export function nudgeImage(dxMm: number, dyMm: number, scaleBy = 1): void {
   if (!source || !layout()) return;
   const l = layout()!;
@@ -212,20 +628,18 @@ export function nudgeImage(dxMm: number, dyMm: number, scaleBy = 1): void {
   syncScaleSlider();
 }
 
-/** Resize the placed image by dragging one of its 4 corner handles (aspect-ratio locked, opposite corner anchored). */
 export function resizeImageByCorner(handle: "nw" | "ne" | "sw" | "se", worldX: number, worldY: number): void {
   if (!source || !layout()) return;
   const l = layout()!;
   if (settings.mapping === "grid") settings = { ...settings, mapping: "physical" };
   const pl = imagePlacement(source.pixels, current(), l, settings);
   const x0 = pl.ox - l.sx / 2;
-  const y0 = -(pl.oy - l.sy / 2); // top edge in world Y (positive up)
+  const y0 = -(pl.oy - l.sy / 2);
   const w = pl.crop.w * pl.kx;
   const h = pl.crop.h * pl.ky;
   const x1 = x0 + w;
-  const y1 = y0 - h; // bottom edge in world Y
+  const y1 = y0 - h;
 
-  // Anchor is the opposite corner
   const ax = handle.includes("w") ? x1 : x0;
   const ay = handle.includes("n") ? y1 : y0;
   const dx = handle.includes("w") ? ax - worldX : worldX - ax;
@@ -235,7 +649,6 @@ export function resizeImageByCorner(handle: "nw" | "ne" | "sw" | "se", worldX: n
   const aspect = w / Math.max(0.001, h);
   let newW = Math.max(minSize, dx);
   let newH = Math.max(minSize, dy);
-  // Preserve aspect ratio cleanly (diagonal projection)
   if (newW / aspect > newH) newH = newW / aspect;
   else newW = newH * aspect;
 
@@ -252,20 +665,12 @@ export function resizeImageByCorner(handle: "nw" | "ne" | "sw" | "se", worldX: n
   syncScaleSlider();
 }
 
-/** Current scale percentage relative to "contain" fit (100% = fits neatly inside sheet). */
 function getRelativeScalePercent(): number {
   if (!source || !layout()) return 100;
   const l = layout()!;
   const base = imagePlacement(source.pixels, current(), l, { ...settings, place: null, fit: "contain", mapping: "physical" });
   const now = imagePlacement(source.pixels, current(), l, settings);
   return Math.round((now.kx / Math.max(1e-6, base.kx)) * 100);
-}
-
-function setRelativeScalePercent(percent: number): void {
-  if (!source || !layout()) return;
-  const cur = getRelativeScalePercent();
-  if (cur <= 0) return;
-  nudgeImage(0, 0, Math.max(10, Math.min(500, percent)) / cur);
 }
 
 function syncScaleSlider(): void {
@@ -278,12 +683,7 @@ function syncScaleSlider(): void {
 }
 
 export function commitImageMove(): void {
-  if (studioMode === "grid" && settings.mapping !== "grid") {
-    studioMode = "artwork";
-    render();
-  }
   if (converted) applyToSheet(undefined, true);
-  else previewAfter();
 }
 
 export function hasImage(): boolean {
@@ -312,13 +712,11 @@ export function updateSettings(change: Partial<ImageSettings>): void {
   render();
 }
 
-/** Convert the loaded image onto `base`, where the image is pinned. The sheet size is not changed. */
 export function convert(base: Pattern = current()): Pattern {
   if (!source) throw new Error("no image loaded");
   return imageToPattern(source.pixels, base, layout()!, settings);
 }
 
-/** Snap the image to the sheet ("contain" = whole image, "cover" = fill, "stretch"). */
 export function placeImage(fit: ImageSettings["fit"]): void {
   if (!source || !layout()) return;
   settings = {
@@ -332,7 +730,6 @@ export function placeImage(fit: ImageSettings["fit"]): void {
   commitImageMove();
 }
 
-/** Resize the sheet so it just covers the image as placed. */
 export function fitSheetToImage(): void {
   if (!source || !layout()) return;
   const g = gridForImage(source.pixels, current(), layout()!, settings);
@@ -340,242 +737,23 @@ export function fitSheetToImage(): void {
   setPattern(converted ? imageToPattern(source.pixels, p, layout()!, settings) : p);
 }
 
-/** Match canvas dimensions directly to the pixel grid (e.g. 20×20 pixel art → 20×20 rings) and convert! */
-export async function matchCanvasToPixels(andConvert = true): Promise<void> {
-  if (!source || !layout()) return;
-  const targetCols = Math.max(2, Math.min(200, source.pixelArt.suggestedCols));
-  const targetRows = Math.max(2, Math.min(200, source.pixelArt.suggestedRows));
-  studioMode = "grid";
-  settings = {
-    ...settings,
-    mapping: "grid",
-    fit: "stretch",
-    place: null,
-    crop: { left: 0, top: 0, right: 0, bottom: 0 },
-    knockout: false,
-    removeLone: false,
-    sampling: "mode",
-    detail: 1,
-  };
-  const nextBase = resized(current(), targetCols, targetRows);
-  try {
-    if (andConvert) {
-      converted = true;
-      overlay.show = false;
-      await setPattern(imageToPattern(source.pixels, nextBase, layout()!, settings));
-      setStatus(`Matched canvas to ${targetCols}×${targetRows} rings & converted 1:1`);
-    } else {
-      await setPattern(nextBase);
-      setStatus(`Resized canvas to ${targetCols}×${targetRows} rings`);
-    }
-    updateOverlay();
-    render();
-  } catch (e) {
-    setStatus(e instanceof Error ? e.message : String(e), true);
-  }
-}
-
 export async function applyToSheet(draft?: DraftName, keepOverlay = false): Promise<void> {
   if (!source) return;
   converted = true;
-  if (!keepOverlay && state.tool !== "image") {
-    overlay.show = false;
-  }
+  if (!keepOverlay && state.tool !== "image") overlay.show = false;
   try {
     await setPattern(convert(current(draft)), draft);
     updateOverlay();
-    const toggle = section?.querySelector<HTMLInputElement>("#img-show-overlay");
-    if (toggle) toggle.checked = overlay.show;
-    setStatus(settings.mapping === "grid" ? "Converted 1:1 to ring grid" : "Converted image to rings");
   } catch (e) {
     setStatus(e instanceof Error ? e.message : String(e), true);
   }
 }
 
-function drawBefore(canvas: HTMLCanvasElement): void {
-  if (!source) return;
-  const { img } = source, cr = settings.crop, a = settings.adjust;
-  const sx = cr.left * img.width, sy = cr.top * img.height;
-  const sw = Math.max(1, img.width * (1 - cr.left - cr.right)), sh = Math.max(1, img.height * (1 - cr.top - cr.bottom));
-  canvas.width = 220;
-  canvas.height = Math.max(1, Math.round((220 * sh) / sw));
-  const g = canvas.getContext("2d")!;
-  g.imageSmoothingEnabled = !source.pixelArt.isPixelArt;
-  g.fillStyle = "#0e1015";
-  g.fillRect(0, 0, canvas.width, canvas.height);
-  g.filter = `brightness(${100 + a.brightness}%) contrast(${100 + a.contrast}%) saturate(${100 + a.saturation}%)`;
-  g.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
-}
-
-function drawAfter(canvas: HTMLCanvasElement, p: Pattern): void {
-  const l = layout();
-  const ratio = l ? l.sy / l.sx : 1;
-  const cellX = Math.max(2, Math.floor(220 / (p.cols + 0.5)));
-  const cellY = Math.max(2, Math.round(cellX * ratio));
-  canvas.width = Math.ceil((p.cols + 0.5) * cellX);
-  canvas.height = Math.max(1, p.rows * cellY);
-  const g = canvas.getContext("2d")!;
-  g.fillStyle = "#0e1015";
-  g.fillRect(0, 0, canvas.width, canvas.height);
-  for (let r = 0; r < p.rows; r++) {
-    for (let c = 0; c < rowLength(p, r); c++) {
-      const v = p.rings[r * p.cols + c];
-      if (v === EMPTY) continue;
-      g.fillStyle = p.palette[v]?.hex ?? "#f0f";
-      const x = c * cellX + (r % 2) * (cellX / 2);
-      const y = r * cellY;
-      g.fillRect(x, y, Math.max(1, cellX - 0.4), Math.max(1, cellY - 0.4));
-    }
-  }
-}
-
-let afterTimer = 0;
-function previewAfter(): void {
-  clearTimeout(afterTimer);
-  afterTimer = window.setTimeout(() => {
-    const afterCanvas = section?.querySelector<HTMLCanvasElement>("#img-after");
-    const beforeCanvas = section?.querySelector<HTMLCanvasElement>("#img-before");
-    if (!afterCanvas || !beforeCanvas || !source || !layout()) return;
-    drawBefore(beforeCanvas);
-    drawAfter(afterCanvas, convert());
-  }, 45);
-}
-
-// ---------- Form helpers ----------
-type Getter = () => string | number | boolean;
-function control(
-  label: string,
-  input: HTMLInputElement | HTMLSelectElement,
-  get: Getter,
-  set: (v: string, input: HTMLInputElement | HTMLSelectElement) => void,
-  live = true,
-  readoutFormatter?: (v: string) => string,
-): HTMLLabelElement {
-  const v = get();
-  const isBox = input instanceof HTMLInputElement && input.type === "checkbox";
-  if (isBox) input.checked = Boolean(v);
-  else input.value = String(v);
-  const readout = readoutFormatter ? el("span", { className: "mono-val", textContent: readoutFormatter(String(v)) }) : null;
-  const read = () => (isBox ? String((input as HTMLInputElement).checked) : input.value);
-
-  input.oninput = () => {
-    const val = read();
-    if (readout && readoutFormatter) readout.textContent = readoutFormatter(val);
-    set(val, input);
-    if (live) previewAfter();
-  };
-  input.onchange = () => {
-    const val = read();
-    if (readout && readoutFormatter) readout.textContent = readoutFormatter(val);
-    set(val, input);
-    if (converted) applyToSheet(undefined, overlay.show);
-    else {
-      updateOverlay();
-      previewAfter();
-    }
-  };
-  if (isBox) {
-    return el("label", { className: "checkbox-field" }, input, el("span", { textContent: label }));
-  }
-  if (readout) {
-    return el("label", { className: "field" }, el("span", { className: "field-row" }, el("span", { textContent: label }), readout), input);
-  }
-  return el("label", { className: "field" }, label, input);
-}
-
-const range = (min: number, max: number, step = 1) => el("input", { type: "range", min: String(min), max: String(max), step: String(step) });
-const num = (min: number, max: number, step = 1) => el("input", { type: "number", min: String(min), max: String(max), step: String(step) });
-const check = () => el("input", { type: "checkbox" });
-function select(options: [string, string][]): HTMLSelectElement {
-  const s = el("select");
-  for (const [value, text] of options) s.append(el("option", { value, textContent: text }));
-  return s;
-}
-
-function applyPresetMode(mode: StudioPreset): void {
-  studioMode = mode;
-  if (mode === "grid") {
-    settings = {
-      ...settings,
-      mapping: "grid",
-      fit: "stretch",
-      place: null,
-      knockout: false,
-      sampling: "mode",
-      detail: 1,
-      dither: "none",
-      removeLone: false,
-      minRegion: 0,
-      thinLines: 0,
-      outlines: [],
-      transparent: source?.hasAlpha ? "empty" : settings.transparent ?? "white",
-    };
-  } else if (mode === "artwork") {
-    settings = {
-      ...settings,
-      mapping: "physical",
-      fit: "contain",
-      place: null,
-      knockout: true,
-      knockoutMode: "edge",
-      sampling: "mode",
-      detail: 2,
-      dither: "none",
-      removeLone: true,
-      transparent: source?.hasAlpha ? "background" : "white",
-    };
-  } else {
-    settings = {
-      ...settings,
-      mapping: "physical",
-      fit: "contain",
-      place: null,
-      knockout: false,
-      sampling: "average",
-      dither: "diffusion",
-      removeLone: false,
-      minRegion: 0,
-      thinLines: 0,
-      outlines: [],
-    };
-  }
-  updateOverlay();
-  render();
-  if (converted) applyToSheet(undefined, overlay.show);
-}
-
-function allowedList(p: Pattern): HTMLElement {
-  const box = el("div", { className: "allowed-grid" });
-  const activeSet = new Set(settings.allowed.length ? settings.allowed : p.palette.map((_, i) => i));
-  p.palette.forEach((c, i) => {
-    const isChecked = activeSet.has(i);
-    const cb = check();
-    cb.checked = isChecked;
-    const dot = el("span", { className: "dot" });
-    dot.style.background = c.hex;
-    const pill = el("label", { className: "allowed-pill" + (isChecked ? " checked" : "") }, cb, dot, el("span", { textContent: c.name }));
-    cb.onchange = () => {
-      const now = new Set(settings.allowed.length ? settings.allowed : p.palette.map((_, j) => j));
-      if (cb.checked) now.add(i);
-      else if (now.size > 1) now.delete(i);
-      else {
-        cb.checked = true; // Never allow 0 checked colors (fixes reset-all bug!)
-        return;
-      }
-      settings.allowed = p.palette.map((_, j) => j).filter((j) => now.has(j));
-      pill.classList.toggle("checked", cb.checked);
-      previewAfter();
-      if (converted) applyToSheet(undefined, overlay.show);
-    };
-    box.append(pill);
-  });
-  return box;
-}
+// ---------- Left Sidebar Image Tab ----------
 
 function render(): void {
   if (!section) return;
   const p = current();
-  const palOpts = p.palette.map((c, i): [string, string] => [String(i), c.name]);
   section.replaceChildren();
 
   const fileInput = el("input", { type: "file", accept: "image/*", hidden: true });
@@ -589,8 +767,8 @@ function render(): void {
   if (!source) {
     const dz = el("div", { className: "dropzone", role: "button", tabIndex: 0 },
       el("strong", { textContent: "Upload or Drop Image" }),
+      el("span", { textContent: "Opens the Crop & Pixelate Studio" }),
       el("span", { textContent: "PNG, JPG, WebP · or paste with ⌘V" }),
-      el("span", { textContent: "Pixel art auto-aligns 1:1 with rings" }),
     );
     dz.onclick = () => fileInput.click();
     dz.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fileInput.click(); } };
@@ -606,332 +784,98 @@ function render(): void {
     return;
   }
 
-  const S = settings;
   const info = source.pixelArt;
-
-  // 1. Compact Loaded Image Header
   const thumb = el("img", { className: "img-thumb", src: source.dataUrl, alt: "Loaded image" });
   const dimText = info.isPixelArt && info.blockSize > 1
-    ? `${info.suggestedCols}×${info.suggestedRows} grid (${source.pixels.width}×${source.pixels.height}px)`
+    ? `${info.suggestedCols}×${info.suggestedRows} pixel grid`
     : `${source.pixels.width} × ${source.pixels.height} px`;
-  const headerCard = el("div", { className: "img-header-card" },
-    thumb,
-    el("div", { className: "img-meta" },
-      el("strong", { textContent: dimText }),
-      el("span", { textContent: `Canvas: ${p.cols} × ${p.rows} rings` }),
-    ),
-    el("button", { type: "button", className: "ghost-btn small", textContent: "Change", onclick: () => fileInput.click() }),
-    el("button", {
-      type: "button",
-      className: "icon-btn",
-      textContent: "×",
-      title: "Clear loaded image",
-      onclick: () => {
-        source = null;
-        converted = false;
-        overlay.show = false;
-        render();
-        updateOverlay();
-      },
-    }),
-  );
-  section.append(headerCard);
 
-  // 2. Smart Pixel Art Auto-Alignment Banner
-  if (info.isPixelArt && (p.cols !== info.suggestedCols || p.rows !== info.suggestedRows || S.mapping !== "grid")) {
-    const banner = el("div", { className: "detect-banner" },
-      el("p", {
-        textContent:
-          info.blockSize > 1
-            ? `Detected ${info.suggestedCols}×${info.suggestedRows} pixel art (${info.blockSize}× upscaled). Snap canvas for exact 1:1 alignment:`
-            : `Detected ${info.suggestedCols}×${info.suggestedRows} pixel art. Snap canvas to match 1 ring per pixel:`,
-      }),
+  section.append(
+    el("div", { className: "img-header-card" },
+      thumb,
+      el("div", { className: "img-meta" },
+        el("strong", { textContent: dimText }),
+        el("span", { textContent: `Sheet: ${p.cols} × ${p.rows} rings` }),
+      ),
+      el("button", { type: "button", className: "ghost-btn small", textContent: "Replace", onclick: () => fileInput.click() }),
       el("button", {
         type: "button",
-        className: "primary-btn small full",
-        textContent: `Match ${info.suggestedCols}×${info.suggestedRows} canvas & convert`,
-        onclick: () => matchCanvasToPixels(true),
+        className: "icon-btn",
+        textContent: "×",
+        title: "Remove image",
+        onclick: () => {
+          source = null;
+          converted = false;
+          overlay.show = false;
+          render();
+          updateOverlay();
+        },
       }),
-    );
-    section.append(banner);
-  }
-
-  // 3. Mode Segmented Control: Pixel Grid (1:1) | Artwork | Photo
-  const modeSeg = el("div", { className: "segmented full" });
-  for (const [id, label] of [["grid", "Pixel Grid"], ["artwork", "Artwork"], ["photo", "Photo"]] as [StudioPreset, string][]) {
-    modeSeg.append(el("button", {
-      type: "button",
-      className: "seg" + (studioMode === id ? " active" : ""),
-      textContent: label,
-      onclick: () => applyPresetMode(id),
-    }));
-  }
-  section.append(modeSeg);
-
-  // 4. Primary Action Buttons
-  const actionsRow = el("div", { className: "row2 spaced-sm" },
-    el("button", {
-      type: "button",
-      className: "primary-btn",
-      textContent: converted ? "Re-convert" : "Convert to rings",
-      onclick: () => applyToSheet(undefined, false),
-    }),
-    el("button", {
-      type: "button",
-      className: "subtle-btn",
-      textContent: "Use image colors",
-      title: "Extract the image's actual colors into your ring palette",
-      onclick: async () => {
-        const extracted = extractPaletteFromPixels(source!.pixels, studioMode === "grid" ? 16 : 8);
-        S.background = 0;
-        S.allowed = [];
-        const base = { ...current(), palette: extracted, rings: current().rings.map((r) => (r === EMPTY ? EMPTY : Math.min(r, extracted.length - 1))) };
-        converted = true;
-        overlay.show = false;
-        await setPattern(imageToPattern(source!.pixels, base, layout()!, S));
-        updateOverlay();
-        render();
-        setStatus(`Extracted ${extracted.length} colors from image & converted`);
-      },
-    }),
-  );
-  section.append(actionsRow);
-
-  // 5. Before / After Live Preview
-  section.append(
-    el("div", { className: "compare" },
-      el("figure", {}, el("figcaption", { textContent: "Source" }), el("canvas", { id: "img-before" })),
-      el("figure", {}, el("figcaption", { textContent: "Rings preview" }), el("canvas", { id: "img-after" })),
     ),
+    el("button", {
+      type: "button",
+      className: "primary-btn full",
+      textContent: "Crop, Pixelate & Convert…",
+      onclick: () => openImportStudio(),
+    }),
   );
 
-  // 6. Tracing Overlay Toggle & Opacity
-  const showCb = check();
-  showCb.id = "img-show-overlay";
-  showCb.checked = overlay.show;
+  // Tracing Overlay & Touch Resize card
+  const overlayDetails = el("details", { className: "card-details", open: true },
+    el("summary", { textContent: "Tracing overlay & touch resize" }),
+  );
+  const showCb = el("input", { type: "checkbox", id: "img-show-overlay", checked: overlay.show });
   showCb.onchange = () => {
     overlay.show = showCb.checked;
     updateOverlay();
   };
-  const opacityInput = range(0.05, 1, 0.05);
-  opacityInput.value = String(overlay.opacity);
+  const opacityInput = el("input", { type: "range", min: "0.05", max: "1", step: "0.05", value: String(overlay.opacity) });
   const opacityReadout = el("span", { className: "mono-val", textContent: `${Math.round(overlay.opacity * 100)}%` });
   opacityInput.oninput = () => {
     overlay.opacity = Number(opacityInput.value);
     opacityReadout.textContent = `${Math.round(overlay.opacity * 100)}%`;
     updateOverlay();
   };
-  section.append(
-    el("label", { className: "checkbox-field" }, showCb, el("span", { textContent: "Show tracing overlay over rings" })),
-    el("label", { className: "field" }, el("span", { className: "field-row" }, el("span", { textContent: "Overlay opacity" }), opacityReadout), opacityInput),
-  );
 
-  // 7. Mode-Specific Controls
-  if (studioMode === "grid") {
-    const gridCard = el("div", { className: "card-details" });
-    const gridHint = el("p", {
-      className: "hint",
-      textContent: `1:1 Grid maps image columns directly to ${p.cols}×${p.rows} rings with zero row-shift drift.`,
-    });
-    gridHint.style.marginTop = "0";
-    gridHint.style.marginBottom = "8px";
-    gridCard.append(gridHint);
-    if (source.pixels.width <= 200 && source.pixels.height <= 200 && (p.cols !== info.suggestedCols || p.rows !== info.suggestedRows)) {
-      const snapBtn = el("button", {
-        type: "button",
-        className: "subtle-btn small full",
-        textContent: `Resize canvas to ${info.suggestedCols} × ${info.suggestedRows} rings`,
-        onclick: () => matchCanvasToPixels(true),
-      });
-      snapBtn.style.marginBottom = "8px";
-      gridCard.append(snapBtn);
-    }
-    gridCard.append(
-      control(
-        "Transparent pixels",
-        select([["empty", "No ring (cut-out gap)"], ["background", "Base metal"], ["white", "White"]]),
-        () => S.transparent ?? "white",
-        (v) => (S.transparent = v as ImageSettings["transparent"]),
-      ),
-      control("Base metal", select(palOpts), () => S.background, (v) => (S.background = Number(v))),
-      control("Remove lone single rings", check(), () => S.removeLone, (v) => (S.removeLone = v === "true")),
-    );
-    section.append(gridCard);
-  } else {
-    // Placement & iPad-Friendly Scale Card
-    const placeDetails = el("details", { className: "card-details", open: true },
-      el("summary", { textContent: "Position & size (touch friendly)" }),
-    );
-    const scaleVal = el("span", { className: "mono-val", id: "img-scale-val", textContent: `${getRelativeScalePercent()}%` });
-    const scaleSlider = range(20, 300, 1);
-    scaleSlider.id = "img-scale-slider";
-    scaleSlider.value = String(Math.min(300, Math.max(20, getRelativeScalePercent())));
-    scaleSlider.oninput = () => setRelativeScalePercent(Number(scaleSlider.value));
-    scaleSlider.onchange = () => commitImageMove();
+  const scaleVal = el("span", { className: "mono-val", id: "img-scale-val", textContent: `${getRelativeScalePercent()}%` });
+  const scaleSlider = el("input", { type: "range", id: "img-scale-slider", min: "20", max: "300", step: "1", value: String(Math.min(300, Math.max(20, getRelativeScalePercent()))) });
+  scaleSlider.oninput = () => {
+    const curPct = getRelativeScalePercent();
+    if (curPct > 0) nudgeImage(0, 0, Number(scaleSlider.value) / curPct);
+  };
+  scaleSlider.onchange = () => commitImageMove();
+  const minusBtn = el("button", { type: "button", className: "subtle-btn", textContent: "−", title: "Shrink overlay 10%" });
+  minusBtn.onclick = () => { nudgeImage(0, 0, 0.9); commitImageMove(); };
+  const plusBtn = el("button", { type: "button", className: "subtle-btn", textContent: "+", title: "Enlarge overlay 10%" });
+  plusBtn.onclick = () => { nudgeImage(0, 0, 1.11); commitImageMove(); };
 
-    const minusBtn = el("button", { type: "button", className: "subtle-btn", textContent: "−", title: "Shrink image 10%" });
-    minusBtn.onclick = () => { nudgeImage(0, 0, 0.9); commitImageMove(); };
-    const plusBtn = el("button", { type: "button", className: "subtle-btn", textContent: "+", title: "Enlarge image 10%" });
-    plusBtn.onclick = () => { nudgeImage(0, 0, 1.11); commitImageMove(); };
-
-    const scaleLabel = el("span", { className: "field", textContent: "Image scale" });
-    scaleLabel.style.margin = "0";
-    const moveCanvasBtn = el("button", {
-      type: "button",
-      className: "subtle-btn small full",
-      textContent: "Move & resize directly on canvas",
-      onclick: () => {
-        overlay.show = true;
-        onActivateMoveTool?.();
-        updateOverlay();
-      },
-    });
-    moveCanvasBtn.style.marginBottom = "8px";
-
-    placeDetails.append(
-      el("div", { className: "field-row" }, scaleLabel, scaleVal),
-      el("div", { className: "scale-row" }, minusBtn, scaleSlider, plusBtn),
-      moveCanvasBtn,
-      el("div", { className: "btns" },
-        el("button", { type: "button", className: "subtle-btn small", textContent: "Fit inside", onclick: () => placeImage("contain") }),
-        el("button", { type: "button", className: "subtle-btn small", textContent: "Fill sheet", onclick: () => placeImage("cover") }),
-        el("button", { type: "button", className: "subtle-btn small", textContent: "Stretch", onclick: () => placeImage("stretch") }),
-        el("button", { type: "button", className: "subtle-btn small", textContent: "Fit sheet", title: "Resize sheet to match placed image", onclick: fitSheetToImage }),
-        el("button", {
-          type: "button",
-          className: "subtle-btn small",
-          textContent: "Trim edges",
-          title: "Auto-crop plain margins around artwork",
-          onclick: () => {
-            const px = source!.pixels;
-            S.crop = contentCrop({ width: px.width, height: px.height, data: px.data, crop: { x0: 0, y0: 0, w: px.width, h: px.height }, adjust: S.adjust });
-            S.place = null;
-            updateOverlay();
-            render();
-            if (converted) applyToSheet(undefined, overlay.show);
-          },
-        }),
-      ),
-    );
-    section.append(placeDetails);
-  }
-
-  // 8. Colors & Background Card
-  const colorDetails = el("details", { className: "card-details", open: studioMode !== "grid" },
-    el("summary", { textContent: "Colors & background" }),
-  );
-  if (studioMode !== "grid") {
-    colorDetails.append(
-      control("Base metal (background)", select(palOpts), () => S.background, (v) => (S.background = Number(v))),
-      control(
-        "Remove image background",
-        select([["off", "Off"], ["edge", "Outer edge only (keeps interior white)"], ["global", "Every matching pixel"]]),
-        () => (!S.knockout ? "off" : S.knockoutMode ?? "edge"),
-        (v) => {
-          if (v === "off") S.knockout = false;
-          else { S.knockout = true; S.knockoutMode = v as "edge" | "global"; }
-        },
-      ),
-      control(
-        "Transparent pixels",
-        select([["background", "Base metal"], ["empty", "No ring (cut-out gap)"], ["white", "White"]]),
-        () => S.transparent ?? "white",
-        (v) => (S.transparent = v as ImageSettings["transparent"]),
-      ),
-    );
-  }
-  const colorModeCtrl = control(
-    "Color selection",
-    select([["palette", "All checked colors"], ["auto", "Best N checked colors"]]),
-    () => S.colorMode,
-    (v) => {
-      S.colorMode = v as ImageSettings["colorMode"];
-      const nRow = colorDetails.querySelector<HTMLElement>(".auto-n-wrap");
-      if (nRow) nRow.hidden = S.colorMode !== "auto";
+  const scaleLabel = el("span", { className: "field", textContent: "Overlay scale" });
+  scaleLabel.style.margin = "0";
+  const moveBtn = el("button", {
+    type: "button",
+    className: "subtle-btn small full",
+    textContent: "Move & resize on canvas (handles / pinch)",
+    onclick: () => {
+      overlay.show = true;
+      onActivateMoveTool?.();
+      updateOverlay();
     },
-  );
-  const nWrap = el("div", { className: "auto-n-wrap", hidden: S.colorMode !== "auto" },
-    control("Max colors (N)", num(2, 32), () => S.colorCount, (v) => (S.colorCount = Math.max(2, Number(v)))),
-  );
-  colorDetails.append(
-    colorModeCtrl,
-    nWrap,
-    el("span", { className: "micro-label", textContent: "Allowed palette colors" }),
-    allowedList(p),
-  );
-  section.append(colorDetails);
+  });
+  moveBtn.style.marginBottom = "8px";
 
-  // 9. Adjustments & Crop Card
-  const adjDetails = el("details", { className: "card-details", open: studioMode === "photo" },
-    el("summary", { textContent: "Tone & crop" }),
-  );
-  if (studioMode === "photo") {
-    adjDetails.append(
-      control(
-        "Dithering",
-        select([["none", "None"], ["checker", "Checkered"], ["diffusion", "Error diffusion (Floyd-Steinberg)"]]),
-        () => S.dither,
-        (v) => (S.dither = v as ImageSettings["dither"]),
-      ),
-    );
-  }
-  adjDetails.append(
-    control("Brightness", range(-100, 100), () => S.adjust.brightness, (v) => (S.adjust.brightness = Number(v)), true, (v) => `${Number(v) > 0 ? "+" : ""}${v}`),
-    control("Contrast", range(-100, 100), () => S.adjust.contrast, (v) => (S.adjust.contrast = Number(v)), true, (v) => `${Number(v) > 0 ? "+" : ""}${v}`),
-    control("Saturation", range(-100, 100), () => S.adjust.saturation, (v) => (S.adjust.saturation = Number(v)), true, (v) => `${Number(v) > 0 ? "+" : ""}${v}`),
-    el("div", { className: "row2" },
-      control("Crop left %", num(0, 90), () => Math.round(S.crop.left * 100), (v) => (S.crop.left = Number(v) / 100)),
-      control("Crop right %", num(0, 90), () => Math.round(S.crop.right * 100), (v) => (S.crop.right = Number(v) / 100)),
-      control("Crop top %", num(0, 90), () => Math.round(S.crop.top * 100), (v) => (S.crop.top = Number(v) / 100)),
-      control("Crop bottom %", num(0, 90), () => Math.round(S.crop.bottom * 100), (v) => (S.crop.bottom = Number(v) / 100)),
+  overlayDetails.append(
+    el("label", { className: "checkbox-field" }, showCb, el("span", { textContent: "Show image over rings (for tracing)" })),
+    el("label", { className: "field" }, el("span", { className: "field-row" }, el("span", { textContent: "Overlay opacity" }), opacityReadout), opacityInput),
+    el("div", { className: "field-row" }, scaleLabel, scaleVal),
+    el("div", { className: "scale-row" }, minusBtn, scaleSlider, plusBtn),
+    moveBtn,
+    el("div", { className: "btns" },
+      el("button", { type: "button", className: "subtle-btn small", textContent: "Fit inside", onclick: () => placeImage("contain") }),
+      el("button", { type: "button", className: "subtle-btn small", textContent: "Fill sheet", onclick: () => placeImage("cover") }),
+      el("button", { type: "button", className: "subtle-btn small", textContent: "Stretch", onclick: () => placeImage("stretch") }),
     ),
-    el("button", {
-      type: "button",
-      className: "ghost-btn small",
-      textContent: "Reset tone & crop",
-      onclick: () => {
-        S.adjust = { brightness: 0, contrast: 0, saturation: 0 };
-        S.crop = { left: 0, top: 0, right: 0, bottom: 0 };
-        render();
-        updateOverlay();
-        if (converted) applyToSheet(undefined, overlay.show);
-      },
-    }),
   );
-  section.append(adjDetails);
-
-  // 10. Detail, Cleanup & Outlines (for Artwork / Advanced)
-  if (studioMode !== "grid") {
-    const cleanDetails = el("details", { className: "card-details" },
-      el("summary", { textContent: "Detail, cleanup & outlines" }),
-    );
-    if (S.sampling === "mode") {
-      cleanDetails.append(
-        control("Thin-line boost", range(1, 20), () => S.detail, (v) => (S.detail = Number(v)), true, (v) => `${v}×`),
-      );
-    }
-    cleanDetails.append(
-      control("Remove lone rings", check(), () => S.removeLone, (v) => (S.removeLone = v === "true")),
-      control("Merge regions smaller than (rings)", num(0, 200), () => S.minRegion, (v) => (S.minRegion = Math.max(0, Number(v)))),
-      control("Clean lines thinner than (rings)", num(0, 4, 0.5), () => S.thinLines, (v) => (S.thinLines = Math.max(0, Number(v)))),
-      control(
-        "Outlines grow into",
-        select([["-1", "Base metal only"], ...palOpts.filter(([v]) => Number(v) !== S.background).map(([v, t]): [string, string] => [v, `Base metal + ${t}`])]),
-        () => S.outlineInto,
-        (v) => (S.outlineInto = Number(v)),
-      ),
-      el("div", { className: "row3" }, ...[0, 1, 2].map((k) =>
-        control(["Outline 1", "Outline 2", "Outline 3"][k], select([["-1", "None"], ...palOpts]), () => S.outlines[k] ?? -1, (v) => {
-          const next = [0, 1, 2].map((j) => (j === k ? Number(v) : S.outlines[j] ?? -1));
-          const cut = next.indexOf(-1);
-          S.outlines = cut === -1 ? next : next.slice(0, cut);
-        }),
-      )),
-    );
-    section.append(cleanDetails);
-  }
-
-  previewAfter();
+  section.append(overlayDetails);
 }
 
 export function initImagePanel(container: HTMLElement, view: Preview): void {
@@ -939,18 +883,15 @@ export function initImagePanel(container: HTMLElement, view: Preview): void {
   preview = view;
   preview.onCameraChange(syncTransformOverlay);
 
-  const snapshot = () => ({ source, settings, studioMode, converted, overlay: { ...overlay } });
+  const snapshot = () => ({ source, settings, converted, overlay: { ...overlay } });
   const sessions = new Map<string, ReturnType<typeof snapshot>>();
   let key = current().referenceImage ?? "";
-  let lastPalAndShape = "";
 
   const clear = () => {
     source = null;
     settings = structuredClone(DEFAULT_IMAGE_SETTINGS);
-    studioMode = "artwork";
     converted = false;
     overlay.show = false;
-    clearTimeout(afterTimer);
   };
 
   imageHooks.clear = () => {
@@ -971,9 +912,7 @@ export function initImagePanel(container: HTMLElement, view: Preview): void {
   };
 
   onRefresh(() => {
-    const p = current();
-    const target = p.referenceImage ?? "";
-    const sig = `${p.cols}x${p.rows}|${p.palette.map((c) => c.name + c.hex).join(",")}`;
+    const target = current().referenceImage ?? "";
     if (target !== key) {
       sessions.set(key, snapshot());
       key = target;
@@ -982,20 +921,15 @@ export function initImagePanel(container: HTMLElement, view: Preview): void {
       if (saved) {
         source = saved.source;
         settings = saved.settings;
-        studioMode = saved.studioMode;
         converted = saved.converted;
         Object.assign(overlay, saved.overlay);
       }
       for (const id of sessions.keys()) {
         if (id !== "" && id !== key && id !== current("mine").referenceImage && id !== current("claude").referenceImage) sessions.delete(id);
       }
-      lastPalAndShape = sig;
       render();
-    } else if (sig !== lastPalAndShape && (!section || !section.contains(document.activeElement))) {
-      lastPalAndShape = sig;
+    } else if (source) {
       render();
-    } else {
-      previewAfter();
     }
     updateOverlay();
   });

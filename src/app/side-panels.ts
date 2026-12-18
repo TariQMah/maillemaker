@@ -1,4 +1,4 @@
-// Zero-glitch palette editor, bottom quick-swatch dock, materials breakdown, interactive weave guide, and draft switcher.
+// Zero-glitch palette editor, toolbar color popover, quick-swatch dock, materials breakdown, interactive weave guide, and draft switcher.
 import { patternStats, rowChart, rowChartText } from "../core/counts.ts";
 import { fillSheet } from "../core/edit.ts";
 import { kitRings } from "../core/inventory.ts";
@@ -15,24 +15,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEl
   return node;
 }
 
-const METAL_PRESETS: { name: string; hex: string }[] = [
-  { name: "bright aluminum", hex: "#d0d4da" },
-  { name: "black ice", hex: "#1b1d22" },
-  { name: "gunmetal", hex: "#545963" },
-  { name: "frost white", hex: "#f0f1ee" },
-  { name: "crimson", hex: "#b81828" },
-  { name: "copper", hex: "#b86b3d" },
-  { name: "burnt orange", hex: "#df6018" },
-  { name: "gold", hex: "#d9a528" },
-  { name: "emerald", hex: "#1c8c44" },
-  { name: "teal", hex: "#148c94" },
-  { name: "cobalt", hex: "#1e56c8" },
-  { name: "royal purple", hex: "#7b3bb8" },
-  { name: "rose", hex: "#d86492" },
-  { name: "champagne", hex: "#cfb997" },
-  { name: "bronze", hex: "#7d5432" },
-  { name: "sky blue", hex: "#50a4e8" },
-];
+const NEW_COLOR_CYCLE = ["#1f5fd1", "#1f9a3a", "#8a3fc2", "#e05892", "#149094", "#55595f", "#c79e54", "#8e1120"];
 
 let previewRef: Preview | null = null;
 let onSelectToolCallback: ((tool: "brush" | "eraser") => void) | null = null;
@@ -40,6 +23,7 @@ let onOpenColorsTabCallback: (() => void) | null = null;
 const completedRows = new Set<number>();
 let lastRowCount = 0;
 let lastPaletteSig = "";
+let lastPaletteLen = 0;
 
 export function registerSidePanelHooks(opts: {
   preview: Preview;
@@ -109,6 +93,13 @@ function paletteSignature(palette: PaletteColor[]): string {
   return palette.map((c) => `${c.name}|${c.hex}|${c.stock ?? ""}`).join(";");
 }
 
+function closeToolbarColorPopover(): void {
+  const pop = document.getElementById("toolbar-palette-popover");
+  const btn = document.getElementById("toolbar-color-btn");
+  if (pop) pop.hidden = true;
+  if (btn) btn.classList.remove("open");
+}
+
 function renderQuickPalette(): void {
   const p = current();
   const buildSwatches = (container: HTMLElement, closePopoverOnPick: boolean) => {
@@ -161,29 +152,26 @@ function renderQuickPalette(): void {
   if (popSwatches) buildSwatches(popSwatches, true);
 }
 
-function closeToolbarColorPopover(): void {
-  const pop = document.getElementById("toolbar-palette-popover");
-  const btn = document.getElementById("toolbar-color-btn");
-  if (pop) pop.hidden = true;
-  if (btn) btn.classList.remove("open");
-}
-
 function renderPalette(force = false): void {
   const p = current();
   const sig = paletteSignature(p.palette);
   renderQuickPalette();
 
-  // If user is actively typing or dragging a native color picker inside #palette, don't tear down DOM!
   const box = $("palette");
+  const activeEl = document.activeElement;
+  const editingInput = activeEl instanceof HTMLInputElement && box.contains(activeEl);
+  // Only skip DOM rebuild if palette structure didn't change (prevents delete button from being blocked!)
   if (!force && sig === lastPaletteSig && box.children.length > 0) {
     syncActiveSwatchClasses();
     return;
   }
-  if (!force && box.contains(document.activeElement)) {
+  if (!force && editingInput && p.palette.length === lastPaletteLen) {
     syncActiveSwatchClasses();
     return;
   }
+
   lastPaletteSig = sig;
+  lastPaletteLen = p.palette.length;
   box.replaceChildren();
 
   p.palette.forEach((c, i) => {
@@ -199,35 +187,7 @@ function renderPalette(force = false): void {
     selectBtn.setAttribute("aria-label", `Paint with ${c.name}`);
     selectBtn.onclick = () => selectColor(i, true);
 
-    const colorInput = el("input", {
-      type: "color",
-      className: "swatch-color-input",
-      value: c.hex,
-      title: `Edit color for ${c.name}`,
-    });
-    colorInput.setAttribute("aria-label", `Change color for ${c.name}`);
-    // Live GPU preview while dragging color picker — NO DOM destruction!
-    colorInput.oninput = () => {
-      const hex = colorInput.value;
-      selectBtn.style.background = hex;
-      const quick = document.querySelectorAll<HTMLElement>(`#quick-palette .quick-swatch[data-color-index="${i}"], #toolbar-popover-swatches .quick-swatch[data-color-index="${i}"]`);
-      quick.forEach((q) => (q.style.background = hex));
-      if (state.color === i) {
-        $("brush-color").style.background = hex;
-        const tbDot = document.getElementById("toolbar-color-dot");
-        if (tbDot) tbDot.style.background = hex;
-      }
-      if (previewRef && layout()) {
-        const live = { ...current(), palette: current().palette.map((x, j) => (j === i ? { ...x, hex } : x)) };
-        previewRef.setPattern(live, layout()!, findRingSize(live.ringSizes[0]));
-      }
-    };
-    colorInput.onchange = () => {
-      lastPaletteSig = "";
-      updateColor(i, { hex: colorInput.value });
-    };
-
-    const name = el("input", { type: "text", value: c.name, title: "Finish name", placeholder: "Name" });
+    const name = el("input", { type: "text", value: c.name, title: "Color name", placeholder: "Name" });
     name.onfocus = () => { if (state.color !== i) selectColor(i); };
     name.onchange = () => {
       const trimmed = name.value.trim() || `color ${i + 1}`;
@@ -248,21 +208,51 @@ function renderPalette(force = false): void {
       updateColor(i, { stock: stock.value === "" ? undefined : Math.max(0, Math.round(Number(stock.value))) });
     };
 
+    const colorInput = el("input", {
+      type: "color",
+      className: "swatch-color-input",
+      value: c.hex,
+      title: `Pick color for ${c.name}`,
+    });
+    colorInput.setAttribute("aria-label", `Pick color for ${c.name}`);
+    // Live GPU preview while dragging color picker — NO DOM destruction!
+    colorInput.oninput = () => {
+      const hex = colorInput.value;
+      selectBtn.style.background = hex;
+      document.querySelectorAll<HTMLElement>(`#quick-palette .quick-swatch[data-color-index="${i}"], #toolbar-popover-swatches .quick-swatch[data-color-index="${i}"]`)
+        .forEach((q) => (q.style.background = hex));
+      if (state.color === i) {
+        $("brush-color").style.background = hex;
+        const tbDot = document.getElementById("toolbar-color-dot");
+        if (tbDot) tbDot.style.background = hex;
+      }
+      if (previewRef && layout()) {
+        const live = { ...current(), palette: current().palette.map((x, j) => (j === i ? { ...x, hex } : x)) };
+        previewRef.setPattern(live, layout()!, findRingSize(live.ringSizes[0]));
+      }
+    };
+    colorInput.onchange = () => {
+      lastPaletteSig = "";
+      updateColor(i, { hex: colorInput.value });
+    };
+
     const del = el("button", {
       type: "button",
       className: "del",
       textContent: "×",
-      title: p.palette.length <= 1 ? "At least one color is required" : `Remove ${c.name} (rings move to ${p.palette[i === 0 ? 1 : 0]?.name})`,
+      title: p.palette.length <= 1 ? "At least one color is required" : `Remove ${c.name}`,
       disabled: p.palette.length <= 1,
     });
     del.onclick = (e) => {
       e.stopPropagation();
       const cur = current();
+      if (cur.palette.length <= 1) return;
       const palette = cur.palette.filter((_, j) => j !== i);
       const rings = cur.rings.map((r) => (r === EMPTY ? r : r === i ? 0 : r > i ? r - 1 : r));
       if (state.color === i) state.color = 0;
       else if (state.color > i) state.color--;
       lastPaletteSig = "";
+      lastPaletteLen = 0;
       setPattern({ ...cur, palette, rings });
     };
 
@@ -280,41 +270,11 @@ function renderPalette(force = false): void {
   box.append(gap);
 }
 
-function renderPresetsTray(): void {
-  const tray = $("metal-presets");
-  tray.replaceChildren();
-  for (const preset of METAL_PRESETS) {
-    const ball = el("span", { className: "swatch-ball" });
-    ball.style.background = preset.hex;
-    const btn = el("button", {
-      type: "button",
-      className: "preset-metal-btn",
-      title: `Add ${preset.name} (${preset.hex})`,
-    }, ball, el("span", { textContent: preset.name.split(" ")[0] }));
-    btn.onclick = () => {
-      const p = current();
-      const existing = p.palette.findIndex((c) => c.hex.toLowerCase() === preset.hex.toLowerCase());
-      if (existing >= 0) {
-        selectColor(existing, true);
-        setStatus(`Selected existing ${p.palette[existing].name}`);
-        return;
-      }
-      state.color = p.palette.length;
-      lastPaletteSig = "";
-      setPattern({ ...p, palette: [...p.palette, { name: preset.name, hex: preset.hex }] });
-      tray.hidden = true;
-      setStatus(`Added ${preset.name}`);
-    };
-    tray.append(btn);
-  }
-}
-
 function renderStats(): void {
   const p = current(), l = layout();
   if (!l) return;
   const s = patternStats(p, l, state.ringsPerHour);
 
-  // Metric cards
   const cards = $("stats-cards");
   cards.replaceChildren();
   const addCard = (label: string, val: string, sub?: string) => {
@@ -330,7 +290,6 @@ function renderStats(): void {
   addCard("Weight", `${Math.round(s.weightGrams)} g`, `${(s.weightGrams / 28.35).toFixed(1)} oz`);
   addCard("Est. Time", s.hours === undefined ? "—" : `${s.hours.toFixed(1)} hrs`, s.hours === undefined ? "set speed below" : `@ ${state.ringsPerHour}/hr`);
 
-  // Ring counts table
   const table = $("counts") as HTMLTableElement;
   table.replaceChildren();
   const head = table.insertRow();
@@ -359,13 +318,7 @@ function renderStats(): void {
     }
   }
 
-  const limit = $("size-warning");
-  limit.hidden = s.widthMm <= 381 && s.heightMm <= 381;
-
-  // Keep raw text rows synced for export/reference
   $("rows").textContent = rowChartText(p);
-
-  // Interactive Weave Guide
   renderWeaveGuide(p);
 }
 
@@ -434,7 +387,6 @@ function renderKitStock(): void {
 }
 
 export function initSidePanels(): void {
-  renderPresetsTray();
   renderKitStock();
 
   const tbColorBtn = document.getElementById("toolbar-color-btn");
@@ -460,16 +412,13 @@ export function initSidePanels(): void {
     };
   }
 
-  $("btn-toggle-presets").onclick = () => {
-    const tray = $("metal-presets");
-    tray.hidden = !tray.hidden;
-  };
-
   $("btn-add-color").onclick = () => {
     const p = current();
+    const hex = NEW_COLOR_CYCLE[p.palette.length % NEW_COLOR_CYCLE.length];
     state.color = p.palette.length;
     lastPaletteSig = "";
-    setPattern({ ...p, palette: [...p.palette, { name: `color ${p.palette.length + 1}`, hex: "#7c8899" }] });
+    lastPaletteLen = 0;
+    setPattern({ ...p, palette: [...p.palette, { name: `color ${p.palette.length + 1}`, hex }] });
   };
 
   $("btn-fill-sheet").onclick = () => {
@@ -507,7 +456,6 @@ export function initSidePanels(): void {
   onRefresh(renderBrush);
   onRefresh(renderStats);
   onRefresh(renderDrafts);
-  // Render palette & brush immediately so colors are visible even while geometry solves
   renderPalette(true);
   renderBrush();
 }

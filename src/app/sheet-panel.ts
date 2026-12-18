@@ -1,10 +1,10 @@
 import { changeRingSize, kitRings } from "../core/inventory.ts";
-// Sheet controls: ring size, grid size (rings / in / cm), quick presets, row mode, tight ↔ stretched.
+// Sheet controls: ring size, grid size (rings / in / cm), quick presets, row mode, horizontal stretch & vertical drape.
 import { gridForSize, patternStats } from "../core/counts.ts";
-import { pickLayout } from "../core/e41-solver.ts";
+import { layoutStretch2D } from "../core/e41-solver.ts";
 import { resized, type RowMode } from "../core/pattern.ts";
 import { aspectRatio, findRingSize, RING_SIZES, ringSizeId } from "../core/ring-sizes.ts";
-import { current, ensureLayouts, layout, onRefresh, setPattern, setStatus } from "./state.ts";
+import { current, ensureLayouts, layout, onRefresh, resolveLayout, setPattern, setStatus, state } from "./state.ts";
 
 const MM_PER = { in: 25.4, cm: 10, rings: 1 };
 type SizeMode = keyof typeof MM_PER;
@@ -28,8 +28,15 @@ function render(): void {
   }
 
   $<HTMLSelectElement>("row-mode").value = p.rowMode;
-  $<HTMLInputElement>("relax").value = String(p.relax);
-  $("relax-val").textContent = p.relax <= 0.15 ? "tight" : p.relax >= 0.85 ? "stretched" : "relaxed";
+
+  const stretch = state.layouts ? layoutStretch2D(state.layouts, l) : { stretchX: 0.5, stretchY: 0.5 };
+  const sx = p.stretchX ?? stretch.stretchX;
+  const sy = p.stretchY ?? stretch.stretchY;
+  $<HTMLInputElement>("stretch-x").value = String(sx.toFixed(2));
+  $<HTMLInputElement>("stretch-y").value = String(sy.toFixed(2));
+  $("stretch-x-val").textContent = `${Math.round(sx * 100)}%`;
+  $("stretch-y-val").textContent = `${Math.round(sy * 100)}%`;
+
   $<HTMLSelectElement>("size-mode").value = sizeMode;
   document.querySelectorAll<HTMLButtonElement>("#size-mode-seg [data-size-mode]").forEach((b) => {
     b.classList.toggle("active", b.dataset.sizeMode === sizeMode);
@@ -50,14 +57,31 @@ function render(): void {
   }
 }
 
-async function apply(change: { ringSize?: string; relax?: number; rowMode?: RowMode; w?: number; h?: number; forceRings?: boolean }): Promise<void> {
+async function apply(change: {
+  ringSize?: string;
+  stretchX?: number;
+  stretchY?: number;
+  rowMode?: RowMode;
+  w?: number;
+  h?: number;
+  forceRings?: boolean;
+}): Promise<void> {
   let p = current();
   const prevL = layout();
   const prev = prevL ? patternStats(p, prevL) : null;
   if (change.ringSize) p = changeRingSize(p, change.ringSize);
-  if (change.relax !== undefined) p = { ...p, relax: change.relax };
+  if (change.stretchX !== undefined || change.stretchY !== undefined) {
+    const curStretch = state.layouts && prevL ? layoutStretch2D(state.layouts, prevL) : { stretchX: 0.5, stretchY: 0.5 };
+    p = {
+      ...p,
+      stretchX: change.stretchX ?? p.stretchX ?? curStretch.stretchX,
+      stretchY: change.stretchY ?? p.stretchY ?? curStretch.stretchY,
+    };
+  }
   if (change.rowMode) p = resized(p, p.cols, p.rows, 0, change.rowMode);
-  const l = pickLayout(await ensureLayouts(p.ringSizes[0]), p.relax);
+  const layouts = await ensureLayouts(p.ringSizes[0]);
+  const l = resolveLayout(layouts, p);
+
   if (change.w !== undefined && change.h !== undefined) {
     if (sizeMode === "rings" || change.forceRings) {
       p = resized(p, Math.max(2, Math.round(change.w)), Math.max(2, Math.round(change.h)));
@@ -65,7 +89,7 @@ async function apply(change: { ringSize?: string; relax?: number; rowMode?: RowM
       const g = gridForSize(change.w * MM_PER[sizeMode], change.h * MM_PER[sizeMode], p, l);
       p = resized(p, g.cols, g.rows);
     }
-  } else if (sizeMode !== "rings" && prev && (change.ringSize || change.relax !== undefined)) {
+  } else if (sizeMode !== "rings" && prev && (change.ringSize || change.stretchX !== undefined || change.stretchY !== undefined)) {
     const g = gridForSize(prev.widthMm, prev.heightMm, p, l);
     p = resized(p, g.cols, g.rows);
   }
@@ -88,7 +112,14 @@ export function initSheetPanel(): void {
     sel.append(o);
   }
   sel.onchange = () => apply({ ringSize: sel.value });
-  $<HTMLInputElement>("relax").onchange = (e) => apply({ relax: Number((e.target as HTMLInputElement).value) });
+
+  const sxInput = $<HTMLInputElement>("stretch-x");
+  const syInput = $<HTMLInputElement>("stretch-y");
+  sxInput.oninput = () => { $("stretch-x-val").textContent = `${Math.round(Number(sxInput.value) * 100)}%`; };
+  syInput.oninput = () => { $("stretch-y-val").textContent = `${Math.round(Number(syInput.value) * 100)}%`; };
+  sxInput.onchange = () => apply({ stretchX: Number(sxInput.value) });
+  syInput.onchange = () => apply({ stretchY: Number(syInput.value) });
+
   $<HTMLSelectElement>("row-mode").onchange = (e) => apply({ rowMode: (e.target as HTMLSelectElement).value as RowMode });
 
   const setSizeMode = (mode: SizeMode) => {

@@ -301,22 +301,42 @@ export function extractPaletteFromPixels(img: Pixels, maxColors = 8, crop?: Crop
     if (!merged) clusters.push({ ...item });
   }
 
-  // If more clusters than maxColors, greedily pick the most frequent + perceptually distinct ones
+  // If more clusters than maxColors, run weighted k-means++ in OKLab so we get the true main colors
   const picked: typeof clusters = [];
   if (clusters.length <= maxColors) {
     picked.push(...clusters);
   } else {
-    picked.push(clusters[0]); // dominant color (often background)
+    picked.push(clusters[0]); // dominant color (usually background)
     const remaining = clusters.slice(1);
     while (picked.length < maxColors && remaining.length) {
       let bestIdx = 0, bestScore = -1;
       for (let i = 0; i < remaining.length; i++) {
         let minDist = Infinity;
         for (const p of picked) minDist = Math.min(minDist, Math.sqrt(labDist2(remaining[i].lab, p.lab)));
-        const score = minDist * Math.pow(remaining[i].count, 0.35);
+        const score = minDist * Math.pow(remaining[i].count, 0.42);
         if (score > bestScore) { bestScore = score; bestIdx = i; }
       }
       picked.push(remaining.splice(bestIdx, 1)[0]);
+    }
+    // 4 iterations of weighted k-means refinement in OKLab
+    let centroids: Lab[] = picked.map((p) => [...p.lab] as Lab);
+    for (let iter = 0; iter < 4; iter++) {
+      const sums = centroids.map(() => ({ w: 0, r: 0, g: 0, b: 0 }));
+      for (const item of clusters) {
+        const k = nearest(item.lab, centroids);
+        sums[k].w += item.count;
+        sums[k].r += item.rgb[0] * item.count;
+        sums[k].g += item.rgb[1] * item.count;
+        sums[k].b += item.rgb[2] * item.count;
+      }
+      for (let k = 0; k < centroids.length; k++) {
+        if (sums[k].w > 0) {
+          const rgb: RGB = [sums[k].r / sums[k].w, sums[k].g / sums[k].w, sums[k].b / sums[k].w];
+          picked[k].rgb = rgb;
+          picked[k].count = sums[k].w;
+          centroids[k] = rgbToLab(rgb);
+        }
+      }
     }
     picked.sort((a, b) => b.count - a.count);
   }
@@ -326,6 +346,108 @@ export function extractPaletteFromPixels(img: Pixels, maxColors = 8, crop?: Crop
     name: guessColorName(c.rgb, usedNames),
     hex: rgbToHex(c.rgb),
   }));
+}
+
+export interface GridRecommendation {
+  id: string;
+  label: string;
+  note: string;
+  cols: number;
+  rows: number;
+  recommended?: boolean;
+}
+
+/** Analyze cropped image detail & aspect ratio to recommend crisp ring-grid dimensions. */
+export function recommendGridSizes(
+  img: Pixels,
+  crop: CropBox,
+  l: E41Layout,
+  currentCols: number,
+  currentRows: number,
+  pixelArt?: PixelArtInfo,
+): GridRecommendation[] {
+  const aspect = crop.w / Math.max(1, crop.h);
+  const ringRatio = l.sx / Math.max(0.01, l.sy);
+  const gridAspect = aspect / ringRatio;
+
+  const fitLong = (longSide: number): { cols: number; rows: number } => {
+    if (gridAspect >= 1) {
+      const cols = Math.max(6, Math.round(longSide));
+      const rows = Math.max(6, Math.round(cols / gridAspect));
+      return { cols, rows };
+    }
+    const rows = Math.max(6, Math.round(longSide));
+    const cols = Math.max(6, Math.round(rows * gridAspect));
+    return { cols, rows };
+  };
+
+  // Measure visual detail density on a 48×48 luminance sample of the crop
+  const N = 48;
+  const lum = new Float32Array(N * N);
+  for (let y = 0; y < N; y++) {
+    const sy = Math.min(img.height - 1, Math.floor(crop.y0 + ((y + 0.5) / N) * crop.h));
+    for (let x = 0; x < N; x++) {
+      const sx = Math.min(img.width - 1, Math.floor(crop.x0 + ((x + 0.5) / N) * crop.w));
+      const i = (sy * img.width + sx) * 4;
+      const a = (img.data[i + 3] ?? 255) / 255;
+      const r = img.data[i] * a + 255 * (1 - a);
+      const g = img.data[i + 1] * a + 255 * (1 - a);
+      const b = img.data[i + 2] * a + 255 * (1 - a);
+      lum[y * N + x] = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    }
+  }
+  let edgePixels = 0;
+  for (let y = 1; y < N - 1; y++) {
+    for (let x = 1; x < N - 1; x++) {
+      const gx = Math.abs(lum[y * N + (x + 1)] - lum[y * N + (x - 1)]);
+      const gy = Math.abs(lum[(y + 1) * N + x] - lum[(y - 1) * N + x]);
+      if (gx + gy > 0.18) edgePixels++;
+    }
+  }
+  const edgeRatio = edgePixels / ((N - 2) * (N - 2));
+
+  const out: GridRecommendation[] = [];
+  const seen = new Set<string>();
+  const add = (rec: GridRecommendation) => {
+    const key = `${rec.cols}x${rec.rows}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(rec);
+  };
+
+  // 1. Current canvas size
+  add({ id: "current", label: "Current canvas", note: "1:1 to your current sheet", cols: currentCols, rows: currentRows });
+
+  // 2. Native / upscaled pixel art exact match (when crop is full image)
+  const fullCrop = Math.abs(crop.w - img.width) <= 2 && Math.abs(crop.h - img.height) <= 2;
+  if (pixelArt?.isPixelArt && fullCrop && pixelArt.suggestedCols <= 128 && pixelArt.suggestedRows <= 128) {
+    add({
+      id: "pixel",
+      label: "Exact pixel art",
+      note: "1 ring per pixel square",
+      cols: pixelArt.suggestedCols,
+      rows: pixelArt.suggestedRows,
+      recommended: true,
+    });
+  }
+
+  // 3. Complexity-based recommendations
+  const recLong = edgeRatio < 0.14 ? 32 : edgeRatio < 0.28 ? 48 : 64;
+  const compactSize = fitLong(Math.max(20, Math.round(recLong * 0.65)));
+  const recSize = fitLong(recLong);
+  const highSize = fitLong(Math.min(96, Math.round(recLong * 1.4)));
+
+  add({ id: "compact", label: "Compact", note: "Faster weave, bold shapes", ...compactSize });
+  add({
+    id: "recommended",
+    label: "Recommended",
+    note: edgeRatio < 0.14 ? "Clean silhouette" : edgeRatio < 0.28 ? "Balanced detail" : "Preserves fine detail",
+    ...recSize,
+    recommended: !out.some((x) => x.recommended),
+  });
+  add({ id: "detail", label: "High detail", note: "Crisp fine lines", ...highSize });
+
+  return out;
 }
 
 export function imageToPattern(img: Pixels, base: Pattern, l: E41Layout, s: ImageSettings): Pattern {

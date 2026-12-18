@@ -1,11 +1,12 @@
-import { findRingSize } from "../core/ring-sizes.ts";
-// New / open / save project files, modals, examples, and exports (preview PNG, printable chart, row list).
+import { aspectRatio, findRingSize, RING_SIZES, ringSizeId } from "../core/ring-sizes.ts";
+// New / open / save project files, modals, welcome tutorial, and exports (preview PNG, printable chart, row list).
 import { patternStats, rowChartText } from "../core/counts.ts";
+import { kitRings } from "../core/inventory.ts";
 import { newPattern } from "../core/pattern.ts";
 import { parseProjectFile, toProjectFile, type ProjectFile } from "../core/project-file.ts";
 import { drawChart } from "./chart-image.ts";
 import type { Preview } from "./preview.ts";
-import { current, layout, onRefresh, resetDocs, setStatus, state, type DraftName } from "./state.ts";
+import { current, layout, onRefresh, resetDocs, setStatus, STARTER_PALETTE, state, type DraftName } from "./state.ts";
 
 /** Optional image-import state saved inside the project file. */
 export const imageHooks = {
@@ -47,6 +48,7 @@ export async function loadProject(json: string): Promise<void> {
 }
 
 const AUTOSAVE_KEY = "maillemaker:autosave:v1";
+const TUTORIAL_KEY = "maillemaker:tutorial:seen:v1";
 let autosaveTimer = 0;
 
 /** Save the user's design to this browser after every change, so a reload never loses work. */
@@ -69,7 +71,8 @@ export function initAutosave(): void {
 
 /** Restore the autosaved design, if any. Returns true when something was restored. */
 export async function restoreAutosave(): Promise<boolean> {
-  const saved = localStorage.getItem(AUTOSAVE_KEY);
+  let saved: string | null = null;
+  try { saved = localStorage.getItem(AUTOSAVE_KEY); } catch {}
   if (!saved) return false;
   try {
     await loadProject(saved);
@@ -85,6 +88,57 @@ export function saveProjectFile(): void {
   setStatus("Saved project file");
 }
 
+export function initTutorial(): void {
+  const dlg = document.getElementById("modal-tutorial") as HTMLDialogElement | null;
+  if (!dlg) return;
+  const steps = [...dlg.querySelectorAll<HTMLElement>(".tut-step")];
+  const dots = [...dlg.querySelectorAll<HTMLElement>(".tut-dot")];
+  const prevBtn = document.getElementById("tut-prev") as HTMLButtonElement;
+  const nextBtn = document.getElementById("tut-next") as HTMLButtonElement;
+  let step = 0;
+
+  const renderStep = () => {
+    steps.forEach((el, i) => el.classList.toggle("active", i === step));
+    dots.forEach((el, i) => el.classList.toggle("active", i === step));
+    prevBtn.hidden = step === 0;
+    nextBtn.textContent = step === steps.length - 1 ? "Start designing" : "Next";
+  };
+
+  const finish = () => {
+    try { localStorage.setItem(TUTORIAL_KEY, "1"); } catch {}
+    dlg.close();
+  };
+
+  const open = () => {
+    step = 0;
+    renderStep();
+    if (!dlg.open) dlg.showModal();
+  };
+
+  prevBtn.onclick = () => { step = Math.max(0, step - 1); renderStep(); };
+  nextBtn.onclick = () => {
+    if (step >= steps.length - 1) finish();
+    else { step++; renderStep(); }
+  };
+  document.getElementById("tut-skip")!.onclick = finish;
+  document.getElementById("tut-skip-top")!.onclick = finish;
+
+  const replayBtn = document.getElementById("btn-replay-tutorial");
+  if (replayBtn) {
+    replayBtn.onclick = () => {
+      (document.getElementById("modal-help") as HTMLDialogElement).close();
+      open();
+    };
+  }
+
+  let seen = false;
+  try { seen = localStorage.getItem(TUTORIAL_KEY) === "1"; } catch {}
+  if (!seen) {
+    // Open cleanly after first paint so the canvas is visible behind it
+    window.setTimeout(open, 350);
+  }
+}
+
 export function initFiles(preview: Preview, onCloseDrawers?: () => void): void {
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -98,16 +152,39 @@ export function initFiles(preview: Preview, onCloseDrawers?: () => void): void {
     });
   });
 
-  // New Pattern Dialog
+  // New Pattern Dialog — includes Ring Size dropdown & Base Color (Silver default)
   const modalNew = $<HTMLDialogElement>("modal-new");
   const newCols = $<HTMLInputElement>("new-cols");
   const newRows = $<HTMLInputElement>("new-rows");
+  const newRingSize = $<HTMLSelectElement>("new-ring-size");
+  const newBaseColor = $<HTMLSelectElement>("new-base-color");
+
+  for (const s of RING_SIZES) {
+    const o = document.createElement("option");
+    o.value = ringSizeId(s);
+    o.textContent = `${ringSizeId(s)} (AR ${aspectRatio(s).toFixed(1)})${kitRings[o.value] !== undefined ? " · kit" : ""}`;
+    newRingSize.append(o);
+  }
+
+  const populateBaseColors = () => {
+    newBaseColor.replaceChildren();
+    STARTER_PALETTE.forEach((c, i) => {
+      const o = document.createElement("option");
+      o.value = String(i);
+      o.textContent = c.name.charAt(0).toUpperCase() + c.name.slice(1) + (i === 0 ? " (default)" : "");
+      newBaseColor.append(o);
+    });
+    newBaseColor.value = "0"; // silver default
+  };
+  populateBaseColors();
 
   $("btn-new").onclick = () => {
     onCloseDrawers?.();
     const p = current("mine");
     newCols.value = String(p.cols);
     newRows.value = String(p.rows);
+    newRingSize.value = p.ringSizes[0] || '16 SWG 1/4"';
+    newBaseColor.value = "0";
     modalNew.showModal();
   };
 
@@ -120,25 +197,27 @@ export function initFiles(preview: Preview, onCloseDrawers?: () => void): void {
 
   $<HTMLFormElement>("form-new").onsubmit = async (e) => {
     e.preventDefault();
-    const cols = Math.max(2, Math.min(200, Math.round(Number(newCols.value) || 40)));
-    const rows = Math.max(2, Math.min(200, Math.round(Number(newRows.value) || 30)));
+    const cols = Math.max(2, Math.min(200, Math.round(Number(newCols.value) || 20)));
+    const rows = Math.max(2, Math.min(200, Math.round(Number(newRows.value) || 20)));
+    const ringSize = newRingSize.value || '16 SWG 1/4"';
+    const background = Number(newBaseColor.value) || 0;
     imageHooks.clear();
     const p = current("mine");
-    await resetDocs(newPattern({ cols, rows, rowMode: p.rowMode, ringSize: p.ringSizes[0], palette: p.palette, relax: p.relax }));
+    // Ensure brush color contrasts with chosen base color (black on silver, silver on black)
+    state.color = background === 0 ? 1 : 0;
+    await resetDocs(
+      newPattern({
+        cols,
+        rows,
+        rowMode: p.rowMode,
+        ringSize,
+        palette: STARTER_PALETTE,
+        background,
+        relax: 0.5,
+      }),
+    );
     modalNew.close();
-    setStatus(`Created ${cols}×${rows} sheet`);
-  };
-
-  $("btn-load-example").onclick = async () => {
-    try {
-      const resp = await fetch(`${import.meta.env.BASE_URL}examples/compact-lamb.maillemaker.json`);
-      if (!resp.ok) throw new Error("Could not load example project");
-      await loadProject(await resp.text());
-      modalNew.close();
-      setStatus("Loaded Compact Lamb example");
-    } catch (err) {
-      setStatus(err instanceof Error ? err.message : String(err), true);
-    }
+    setStatus(`Created ${cols}×${rows} ${ringSize} sheet`);
   };
 
   // Save & Open
@@ -147,6 +226,7 @@ export function initFiles(preview: Preview, onCloseDrawers?: () => void): void {
   $("btn-new-mobile").onclick = () => $("btn-new").click();
   $("btn-open-mobile").onclick = () => { onCloseDrawers?.(); $("file-open").click(); };
   $("btn-save-mobile").onclick = () => { onCloseDrawers?.(); saveProjectFile(); };
+
   $<HTMLInputElement>("file-open").onchange = async (e) => {
     const input = e.target as HTMLInputElement;
     const file = input.files?.[0];

@@ -1,7 +1,7 @@
 import { initInlayPanel } from "./inlay-panel.ts";
 import { findRingSize } from "../core/ring-sizes.ts";
 import { connectBridge } from "./bridge.ts";
-import { initAutosave, initFiles, restoreAutosave, saveProjectFile } from "./files.ts";
+import { initAutosave, initFiles, initTutorial, restoreAutosave, saveProjectFile } from "./files.ts";
 import { initImagePanel, registerImagePanelHooks } from "./image-panel.ts";
 import { Preview } from "./preview.ts";
 import { initSheetPanel } from "./sheet-panel.ts";
@@ -84,7 +84,7 @@ let lastShape = "";
 onRefresh(() => {
   const p = current(), l = layout();
   if (!l) return;
-  const shape = `${p.cols}x${p.rows}|${p.rowMode}|${p.ringSizes[0]}|${p.relax}`;
+  const shape = `${p.cols}x${p.rows}|${p.rowMode}|${p.ringSizes[0]}|${p.relax}|${p.stretchX ?? ""}|${p.stretchY ?? ""}`;
   preview.setPattern(p, l, findRingSize(p.ringSizes[0]), shape !== lastShape);
   lastShape = shape;
 });
@@ -101,6 +101,7 @@ initFiles(preview, closeDrawers);
 initViewportInput(preview, saveProjectFile);
 if (!(await restoreAutosave())) await refresh();
 initAutosave();
+initTutorial();
 if (import.meta.env.DEV) connectBridge(preview);
 
 export { preview };

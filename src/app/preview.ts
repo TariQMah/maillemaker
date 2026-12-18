@@ -12,9 +12,9 @@ export interface RingHit {
 }
 
 const BACKDROPS: Record<BackdropMode, string> = {
-  dark: "#161922",
-  slate: "#323846",
-  light: "#dfe4ec",
+  dark: "#100e13",
+  slate: "#2d2a33",
+  light: "#dcd8e0",
 };
 
 export class Preview {
@@ -225,7 +225,7 @@ export class Preview {
     const w = b.max.x - b.min.x + l.sx;
     const h = l.sy * 1.12;
     const cy = -this.highlightedRow * l.sy;
-    const mat = new THREE.MeshBasicMaterial({ color: "#e05a3a", transparent: true, opacity: 0.2, depthTest: false, toneMapped: false });
+    const mat = new THREE.MeshBasicMaterial({ color: "#c81d36", transparent: true, opacity: 0.22, depthTest: false, toneMapped: false });
     this.rowBand = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
     this.rowBand.position.set((b.min.x + b.max.x) / 2, cy, 12);
     this.rowBand.renderOrder = 8;
@@ -277,14 +277,14 @@ export class Preview {
     const color = new THREE.Color();
     const dimColor = new THREE.Color(BACKDROPS[this.backdrop]);
     const cache = p.palette.map((c) => new THREE.Color(c.hex));
-    // a gap (no ring) shows as a small faint dot/ring so it is clearly empty but still paintable
-    const m = new THREE.Matrix4(), full = new THREE.Vector3(1, 1, 1), small = new THREE.Vector3(0.26, 0.26, 0.26);
+    // a gap (no ring) shows as a subtle tiny pinpoint so empty cut-outs stay clean but can still be painted back
+    const m = new THREE.Matrix4(), full = new THREE.Vector3(1, 1, 1), small = new THREE.Vector3(0.14, 0.14, 0.14);
     const hl = this.highlightedRow;
     this.slotOfInstance.forEach((slot, i) => {
       const row = Math.floor(slot / p.cols);
       const idx = p.rings[slot], at = this.placeOfInstance[i];
       if (idx === EMPTY) {
-        color.set("#4c5363");
+        color.set(this.backdrop === "light" ? "#b4aebc" : "#2b2732");
       } else {
         color.copy(cache[idx] ?? color.set("#f0f"));
       }
@@ -407,13 +407,25 @@ export class Preview {
     return bestD <= Math.max((s.idMm + s.wireMm) / 2, l.sx * 0.52) ? best : null;
   }
 
-  /** PNG data URL of the current view, optionally with transparent background and without UI overlays. */
+  /** PNG data URL of the current view, optionally with transparent background and without UI overlays or gap markers. */
   toPNG(transparent = false): string {
     const prevBg = this.scene.background;
     const prevHover = this.hoverGroup?.visible;
     const prevBand = this.rowBand?.visible;
     if (this.hoverGroup) this.hoverGroup.visible = false;
     if (this.rowBand) this.rowBand.visible = false;
+    // Hide gap placeholder markers during PNG export so cut-outs are truly empty
+    const p = this.pattern, mesh = this.mesh;
+    if (p && mesh) {
+      const m = new THREE.Matrix4(), zero = new THREE.Vector3(0, 0, 0);
+      this.slotOfInstance.forEach((slot, i) => {
+        if (p.rings[slot] === EMPTY) {
+          const at = this.placeOfInstance[i];
+          mesh.setMatrixAt(i, m.compose(at.pos, at.q, zero));
+        }
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+    }
     if (transparent) {
       this.scene.background = null;
       this.renderer.setClearColor(0x000000, 0);
@@ -423,6 +435,7 @@ export class Preview {
     this.scene.background = prevBg;
     if (this.hoverGroup && prevHover !== undefined) this.hoverGroup.visible = prevHover;
     if (this.rowBand && prevBand !== undefined) this.rowBand.visible = prevBand;
+    this.updateColors();
     this.dirty = true;
     return url;
   }
