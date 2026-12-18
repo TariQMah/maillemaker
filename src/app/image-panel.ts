@@ -611,7 +611,35 @@ export function syncTransformOverlay(): void {
   box.style.height = `${Math.max(12, Math.abs(br.y - tl.y))}px`;
 }
 
+export function toggleOverlay(): void {
+  if (!source) return;
+  overlay.show = !overlay.show;
+  updateOverlay();
+}
+
+function syncQuickOverlayBar(): void {
+  const bar = document.getElementById("image-overlay-bar");
+  const toggleBtn = document.getElementById("ov-bar-toggle");
+  const opSlider = document.getElementById("ov-bar-opacity") as HTMLInputElement | null;
+  const opVal = document.getElementById("ov-bar-opacity-val");
+  if (!bar || !toggleBtn || !opSlider || !opVal) return;
+
+  // Show quick overlay/opacity bar right under the toolbar whenever an image is loaded (and not in Move mode)
+  const visible = !!source && state.tool !== "image";
+  bar.hidden = !visible;
+  if (!visible) return;
+  toggleBtn.textContent = overlay.show ? "Overlay: On" : "Overlay: Off";
+  toggleBtn.classList.toggle("active", overlay.show);
+  opSlider.value = String(overlay.opacity);
+  opVal.textContent = `${Math.round(overlay.opacity * 100)}%`;
+
+  // Keep sidebar checkbox synced if rendered
+  const sideCb = section?.querySelector<HTMLInputElement>("#img-show-overlay");
+  if (sideCb) sideCb.checked = overlay.show;
+}
+
 export function updateOverlay(): void {
+  syncQuickOverlayBar();
   if (!preview) return;
   const l = layout();
   if (!source || !l) {
@@ -903,6 +931,28 @@ export function initImagePanel(container: HTMLElement, view: Preview): void {
   section = container;
   preview = view;
   preview.onCameraChange(syncTransformOverlay);
+
+  // Wire quick on-canvas overlay toggle & opacity bar
+  const ovToggle = document.getElementById("ov-bar-toggle");
+  const ovSlider = document.getElementById("ov-bar-opacity") as HTMLInputElement | null;
+  const ovMove = document.getElementById("ov-bar-move");
+  const ovStudio = document.getElementById("ov-bar-studio");
+  if (ovToggle) ovToggle.onclick = () => toggleOverlay();
+  if (ovSlider) {
+    ovSlider.oninput = () => {
+      overlay.opacity = Number(ovSlider.value);
+      if (!overlay.show) overlay.show = true;
+      updateOverlay();
+    };
+  }
+  if (ovMove) {
+    ovMove.onclick = () => {
+      overlay.show = true;
+      onActivateMoveTool?.();
+      updateOverlay();
+    };
+  }
+  if (ovStudio) ovStudio.onclick = () => openImportStudio();
 
   const snapshot = () => ({ source, settings, converted, overlay: { ...overlay } });
   const sessions = new Map<string, ReturnType<typeof snapshot>>();

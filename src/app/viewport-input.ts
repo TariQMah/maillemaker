@@ -12,6 +12,7 @@ import {
   placeImage,
   resizeImageByCorner,
   syncTransformOverlay,
+  toggleOverlay,
   updateOverlay,
 } from "./image-panel.ts";
 import { current, layout, onRefresh, setPattern, setStatus, state, undoRedo, type BackdropMode, type Tool } from "./state.ts";
@@ -413,6 +414,7 @@ export function initViewportInput(preview: Preview, onSaveShortcut?: () => void)
       if (e.key === "-") { preview.zoomBy(0.8); return; }
       if (lower === "g") { toggleGuides(); return; }
       if (lower === "v") { toggleViewMode(); return; }
+      if (lower === "o") { toggleOverlay(); return; }
       if (e.key === "?") {
         (document.getElementById("modal-help") as HTMLDialogElement).showModal();
         return;

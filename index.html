@@ -249,6 +249,17 @@
           </div>
         </div>
 
+        <div class="image-transform-bar" id="image-overlay-bar" hidden>
+          <button type="button" id="ov-bar-toggle" class="tool-btn small-tool" title="Toggle tracing image overlay (O)">Overlay: Off</button>
+          <label class="ov-slider-wrap" title="Tracing overlay opacity">
+            <span>Opacity</span>
+            <input type="range" id="ov-bar-opacity" min="0.05" max="1" step="0.05" value="0.45" />
+            <span class="mono-val" id="ov-bar-opacity-val">45%</span>
+          </label>
+          <button type="button" id="ov-bar-move" class="subtle-btn small" title="Move &amp; resize overlay on canvas (M)">Move / Resize</button>
+          <button type="button" id="ov-bar-studio" class="subtle-btn small" title="Re-open Crop &amp; Pixelate studio">Crop / Pixelate…</button>
+        </div>
+
         <div class="image-transform-bar" id="image-transform-bar" hidden>
           <span class="transform-tip">Drag image to move · Drag corners or pinch to resize</span>
           <div class="group">
@@ -400,7 +411,7 @@
           </div>
         </div>
 
-        <div class="import-col-right">
+        <div class="import-col-mid">
           <div class="import-col-head">
             <span class="micro-label">2. Pixelated ring preview</span>
             <span class="mono-val" id="imp-preview-dims">20 × 20 rings</span>
@@ -409,18 +420,23 @@
             <canvas id="imp-pixel-canvas"></canvas>
           </div>
 
-          <div class="micro-label spaced-sm">Recommended canvas sizes for this picture</div>
+          <div class="micro-label spaced-sm">Recommended canvas sizes</div>
           <div class="rec-sizes-grid" id="imp-rec-sizes"></div>
 
           <div class="row2 spaced-sm">
             <label class="field">Width (rings)<input id="imp-cols" type="number" min="4" max="200" value="20" /></label>
             <label class="field">Height (rings)<input id="imp-rows" type="number" min="4" max="200" value="20" /></label>
           </div>
+        </div>
 
+        <div class="import-col-right">
+          <div class="import-col-head">
+            <span class="micro-label">3. Ring colors &amp; style</span>
+          </div>
           <div class="import-colors-box">
             <div class="segmented full" id="imp-color-mode">
               <button type="button" class="seg active" data-imp-colors="extract">Convert to N colors</button>
-              <button type="button" class="seg" data-imp-colors="palette">Use my current palette</button>
+              <button type="button" class="seg" data-imp-colors="palette">My palette</button>
             </div>
 
             <div id="imp-extract-row" class="spaced-sm">
@@ -439,22 +455,23 @@
               <input id="imp-color-count" type="range" min="2" max="10" value="4" />
               <label class="checkbox-field" style="margin-top:4px;margin-bottom:4px;">
                 <input type="checkbox" id="imp-snap-real" checked />
-                <span>Snap to real anodized jump-ring colors</span>
+                <span>Snap to real jump-ring colors</span>
               </label>
             </div>
 
+            <div class="micro-label spaced-sm">Selected colors</div>
             <div class="imp-swatches-row" id="imp-swatches"></div>
 
-            <div class="row2 spaced-sm">
+            <div class="spaced-sm">
               <label class="field">Background removal
                 <select id="imp-knockout">
                   <option value="off">Keep original</option>
                   <option value="edge">Remove outer border</option>
                 </select>
               </label>
-              <label class="field">Style
+              <label class="field">Conversion style
                 <select id="imp-style">
-                  <option value="crisp">Crisp blocks (logos/pixel art)</option>
+                  <option value="crisp">Crisp blocks (logos / pixel art)</option>
                   <option value="smooth">Smooth (average)</option>
                   <option value="dither">Shaded (dithered)</option>
                 </select>
@@ -518,7 +535,7 @@
               <li><span>Pick color / Hand drag</span><span><kbd>I</kbd> / <kbd>H</kbd></span></li>
               <li><span>Straight line</span><span><kbd>Shift</kbd> + drag</span></li>
               <li><span>Switch color / Size</span><span><kbd>1</kbd>–<kbd>9</kbd> / <kbd>[</kbd><kbd>]</kbd></span></li>
-              <li><span>Guides / 2D-3D / Fit</span><span><kbd>G</kbd> / <kbd>V</kbd> / <kbd>0</kbd></span></li>
+              <li><span>Guides / 2D-3D / Overlay</span><span><kbd>G</kbd> / <kbd>V</kbd> / <kbd>O</kbd></span></li>
               <li><span>Undo / Redo / Save</span><span><kbd>⌘Z</kbd> / <kbd>⇧⌘Z</kbd> / <kbd>⌘S</kbd></span></li>
             </ul>
           </div>

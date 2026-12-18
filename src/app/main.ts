@@ -42,7 +42,7 @@ function closeDrawers(): void {
 }
 
 function openDrawer(side: "left" | "right"): void {
-  if (window.innerWidth > 1180) return;
+  if (window.innerWidth > 900) return;
   const target = side === "left" ? leftPanel : rightPanel;
   const other = side === "left" ? rightPanel : leftPanel;
   const willOpen = !target.classList.contains("open");
@@ -55,7 +55,7 @@ document.getElementById("btn-drawer-left")!.onclick = () => openDrawer("left");
 document.getElementById("btn-drawer-right")!.onclick = () => openDrawer("right");
 backdrop.onclick = closeDrawers;
 window.addEventListener("resize", () => {
-  if (window.innerWidth > 1180) closeDrawers();
+  if (window.innerWidth > 900) closeDrawers();
 });
 
 // Cross-panel hooks
@@ -64,18 +64,18 @@ registerSidePanelHooks({
   onSelectTool: (t) => activateTool(t),
   onOpenColorsTab: () => {
     switchTab("left", "colors");
-    if (window.innerWidth <= 1180 && !leftPanel.classList.contains("open")) openDrawer("left");
+    if (window.innerWidth <= 900 && !leftPanel.classList.contains("open")) openDrawer("left");
   },
 });
 
 registerImagePanelHooks({
   onActivateMoveTool: () => {
     activateTool("image");
-    if (window.innerWidth <= 1180) closeDrawers();
+    if (window.innerWidth <= 900) closeDrawers();
   },
   onOpenImageTab: () => {
     switchTab("left", "image");
-    if (window.innerWidth <= 1180 && !leftPanel.classList.contains("open")) openDrawer("left");
+    if (window.innerWidth <= 900 && !leftPanel.classList.contains("open")) openDrawer("left");
   },
 });
 
@@ -106,7 +106,7 @@ initSpotlightTour({
   hadAutosave,
   onFocusTab: (side, tab) => {
     switchTab(side, tab);
-    if (window.innerWidth <= 1180) {
+    if (window.innerWidth <= 900) {
       const target = side === "left" ? leftPanel : rightPanel;
       const other = side === "left" ? rightPanel : leftPanel;
       other.classList.remove("open");

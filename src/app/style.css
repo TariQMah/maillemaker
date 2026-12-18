@@ -694,11 +694,21 @@ kbd {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 6px 10px;
-  background: #0d0d0d;
-  border: 1px solid var(--accent);
-  font-size: 12px;
+  padding: 5px 9px;
+  background: rgba(13, 13, 13, 0.96);
+  border: 1px solid var(--border-strong);
+  font-size: 11.5px;
 }
+#image-transform-bar { border-color: var(--accent); }
+.ov-slider-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+.ov-slider-wrap input[type="range"] { width: 96px; height: 18px; }
 .transform-tip { color: var(--text); }
 
 .hud-left {
@@ -794,9 +804,9 @@ kbd {
 .scale-row { display: grid; grid-template-columns: 32px 1fr 32px; gap: 6px; align-items: center; margin-bottom: 8px; }
 .scale-row button { height: 28px; padding: 0; font-weight: 600; }
 
-.studio-dialog-wide { width: min(880px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); }
-.import-studio-body { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; overflow-y: auto; max-height: calc(100dvh - 148px); }
-.import-col-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.studio-dialog-wide { width: min(1080px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); }
+.import-studio-body { display: grid; grid-template-columns: 1.15fr 1.15fr 0.9fr; gap: 14px; overflow-y: auto; max-height: calc(100dvh - 144px); align-items: start; }
+.import-col-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; min-height: 24px; }
 
 .crop-stage {
   position: relative;
@@ -847,7 +857,7 @@ kbd {
 .rec-size-btn.active { border-color: var(--accent); background: var(--accent-soft); }
 .rec-badge { display: inline-block; margin-left: 5px; padding: 1px 4px; font-size: 9.5px; font-family: var(--font-sans); background: var(--accent); color: #fff; }
 
-.import-colors-box { margin-top: 8px; padding: 9px; background: #070707; border: 1px solid var(--border); }
+.import-colors-box { margin-top: 0; padding: 10px; background: #070707; border: 1px solid var(--border); }
 .color-count-btns { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; margin: 5px 0 4px; }
 .imp-swatches-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .imp-swatch-chip {
@@ -969,17 +979,23 @@ td.ok-cell { color: var(--ok); }
 .tour-card p { margin: 0 0 12px; font-size: 12px; color: var(--text); line-height: 1.5; }
 .tour-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 10px; border-top: 1px solid #2b2b2b; }
 
-/* ---------- Tablet / iPad Drawer Layout (<= 1180px) ---------- */
+/* ---------- Responsive Sidebars: Keep BOTH docked down to 900px (desktop & iPad landscape!) ---------- */
 .drawer-backdrop { position: fixed; inset: 48px 0 0 0; background: rgba(0, 0, 0, 0.65); z-index: 24; }
 
-@media (max-width: 1180px) {
+@media (max-width: 1180px) and (min-width: 901px) {
+  body { grid-template: "top top top" 48px "left stage right" 1fr / 248px 1fr 236px; }
+  .palette-cols-header, .swatch-row { grid-template-columns: 28px 1fr 44px 26px 22px; gap: 3px; }
+  .status { display: none; }
+}
+
+@media (max-width: 900px) {
   body { grid-template: "top" 48px "stage" 1fr / 1fr; }
   .mobile-only { display: inline-flex; }
   .panel.left, .panel.right {
     position: fixed;
     top: calc(48px + env(safe-area-inset-top));
     bottom: env(safe-area-inset-bottom);
-    width: min(340px, 88vw);
+    width: min(330px, 88vw);
     z-index: 25;
     box-shadow: 0 18px 50px rgba(0, 0, 0, 0.9);
     transition: transform 180ms ease;
@@ -988,10 +1004,10 @@ td.ok-cell { color: var(--ok); }
   .panel.right { right: 0; transform: translateX(105%); }
   .panel.left.open, .panel.right.open { transform: translateX(0); }
   .status { display: none; }
+  .import-studio-body { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 780px) {
-  .import-studio-body { grid-template-columns: 1fr; }
   .shortcuts-cols { grid-template-columns: 1fr; }
   .brand-wordmark { font-size: 21px; }
   .bar-btn { padding: 0 7px; font-size: 11px; }
