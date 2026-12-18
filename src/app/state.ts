@@ -1,4 +1,4 @@
-// App state: user's design and agent draft (each with undo history), solved layouts, and change listeners.
+// App state: user's design and agent draft (each with undo history), solved layouts, dirty state, and change listeners.
 import { pickLayout, pickLayout2D, type E41Layout } from "../core/e41-solver.ts";
 import type { MirrorMode } from "../core/edit.ts";
 import { commit, createHistory, redo, undo, type History } from "../core/history.ts";
@@ -35,6 +35,8 @@ export const state = {
     claude: null,
   } as Record<DraftName, History<Pattern> | null>,
   view: "mine" as DraftName,
+  projectName: "Untitled Inlay",
+  dirty: false,
   layouts: null as E41Layout[] | null,
   layoutsFor: "",
   tool: "brush" as Tool,
@@ -44,12 +46,22 @@ export const state = {
   viewMode: "3d" as ViewMode,
   backdrop: "dark" as BackdropMode,
   highlightedRow: null as number | null,
+  completedRows: new Set<number>(),
   ringsPerHour: undefined as number | undefined,
+  sparePct: 0,
 };
 
 const listeners: (() => void)[] = [];
 export function onRefresh(fn: () => void): void {
   listeners.push(fn);
+}
+
+const metaListeners: (() => void)[] = [];
+export function onMetaChange(fn: () => void): void {
+  metaListeners.push(fn);
+}
+export function notifyMetaChange(): void {
+  for (const fn of metaListeners) fn();
 }
 
 export function current(draft: DraftName = state.view): Pattern {
@@ -61,7 +73,7 @@ export function layout(): E41Layout | null {
 }
 
 let toastTimer = 0;
-export function setStatus(text: string, isError = false): void {
+export function setStatus(text: string, isError = false, withUndo = false): void {
   const el = document.getElementById("status");
   if (el) el.textContent = text;
   const toast = document.getElementById("toast");
@@ -71,25 +83,41 @@ export function setStatus(text: string, isError = false): void {
     toast.hidden = true;
     return;
   }
-  toast.textContent = text;
+  toast.replaceChildren(document.createTextNode(text));
+  if (withUndo) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "toast-undo-btn";
+    btn.textContent = "Undo";
+    btn.onclick = () => {
+      undoRedo(false);
+      setStatus("Undid last change");
+    };
+    toast.append(btn);
+  }
   toast.classList.toggle("error", isError);
   toast.hidden = false;
   toastTimer = window.setTimeout(() => {
     toast.hidden = true;
-  }, isError ? 4500 : 2400);
+  }, isError ? 5000 : withUndo ? 4500 : 2400);
 }
 
+let layoutReqSeq = 0;
 export async function ensureLayouts(sizeId: string): Promise<E41Layout[]> {
   if (state.layoutsFor !== sizeId || !state.layouts) {
+    const seq = ++layoutReqSeq;
     const busy = document.getElementById("busy")!;
     busy.hidden = false;
     try {
       const solved = await getLayouts(findRingSize(sizeId));
       if (!solved.length) throw new Error(`${sizeId} is too tight for European 4-in-1.`);
-      state.layouts = solved;
-      state.layoutsFor = sizeId;
+      if (seq === layoutReqSeq) {
+        state.layouts = solved;
+        state.layoutsFor = sizeId;
+      }
+      return solved;
     } finally {
-      busy.hidden = true;
+      if (seq === layoutReqSeq) busy.hidden = true;
     }
   }
   return state.layouts!;
@@ -109,6 +137,7 @@ export async function refresh(): Promise<void> {
 /** Replace a draft's pattern (one undo step) and redraw. Writing to Claude's draft switches the view to it. */
 export async function setPattern(next: Pattern, draft: DraftName = state.view, _allowLarger = true): Promise<void> {
   state.docs[draft] = commit(state.docs[draft] ?? createHistory(next), next);
+  if (draft === "mine") state.dirty = true;
   if (draft === "claude") state.view = "claude";
   await refresh();
 }
@@ -126,6 +155,7 @@ export function ensureClaudeDraft(): void {
 export function adoptClaude(): Promise<void> {
   if (state.docs.claude) state.docs.mine = commit(state.docs.mine!, state.docs.claude.present);
   state.docs.claude = null;
+  state.dirty = true;
   return showDraft("mine");
 }
 
@@ -140,9 +170,13 @@ export function undoRedo(isRedo: boolean): Promise<void> {
   return refresh();
 }
 
-export function resetDocs(p: Pattern): Promise<void> {
+export function resetDocs(p: Pattern, projectName?: string, completedRows: number[] = []): Promise<void> {
   state.docs = { mine: createHistory(p), claude: null };
   state.view = "mine";
+  state.dirty = false;
   state.highlightedRow = null;
+  state.completedRows = new Set(completedRows);
+  if (projectName !== undefined) state.projectName = projectName;
+  notifyMetaChange();
   return refresh();
 }

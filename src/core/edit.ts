@@ -105,3 +105,67 @@ export function fillSheet(p: Pattern, color: number, includeEmpty = false): Patt
   }
   return { ...p, rings };
 }
+
+/** True physical E4-1 links: only the 4 interlocked rings in rows above and below (same-row rings do NOT interlock). */
+export function linkedNeighbors(p: Pattern, r: number, c: number): [number, number][] {
+  const off = r % 2 === 0 ? -1 : 0;
+  const candidates: [number, number][] = [
+    [r - 1, c + off],
+    [r - 1, c + off + 1],
+    [r + 1, c + off],
+    [r + 1, c + off + 1],
+  ];
+  return candidates.filter(([rr, cc]) => slotExists(p, rr, cc) && p.rings[rr * p.cols + cc] !== -1);
+}
+
+export interface TopologyReport {
+  hasGaps: boolean;
+  pieces: number; // connected components under real E4-1 interlocking links
+  floatingRings: number; // rings with 0 physical E4-1 links (will fall out)
+  danglingRings: number; // rings with only 1 physical E4-1 link
+}
+
+/** Check whether cut-out shapes form a physically buildable E4-1 piece or have floating/disconnected rings. */
+export function analyzeTopology(p: Pattern): TopologyReport {
+  let hasGaps = false;
+  let floatingRings = 0;
+  let danglingRings = 0;
+  const visited = new Uint8Array(p.cols * p.rows);
+  let pieces = 0;
+
+  for (let r = 0; r < p.rows; r++) {
+    for (let c = 0; c < rowLength(p, r); c++) {
+      const i = r * p.cols + c;
+      if (p.rings[i] === -1) {
+        hasGaps = true;
+        continue;
+      }
+      const links = linkedNeighbors(p, r, c);
+      if (links.length === 0) floatingRings++;
+      else if (links.length === 1) {
+        // Only flag as dangling if an adjacent E4-1 link slot was explicitly cut out (EMPTY), not normal equal-row sheet corners
+        const off = r % 2 === 0 ? -1 : 0;
+        const missingGap = [[r - 1, c + off], [r - 1, c + off + 1], [r + 1, c + off], [r + 1, c + off + 1]]
+          .some(([rr, cc]) => slotExists(p, rr, cc) && p.rings[rr * p.cols + cc] === -1);
+        if (missingGap) danglingRings++;
+      }
+
+      if (!visited[i]) {
+        pieces++;
+        visited[i] = 1;
+        const stack: [number, number][] = [[r, c]];
+        while (stack.length) {
+          const [cr, cc] = stack.pop()!;
+          for (const [nr, nc] of linkedNeighbors(p, cr, cc)) {
+            const ni = nr * p.cols + nc;
+            if (!visited[ni]) {
+              visited[ni] = 1;
+              stack.push([nr, nc]);
+            }
+          }
+        }
+      }
+    }
+  }
+  return { hasGaps, pieces, floatingRings, danglingRings };
+}

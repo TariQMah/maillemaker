@@ -339,10 +339,11 @@ export class Preview {
     const { width, height } = this.viewSize();
     const aspect = width / height;
     const w = b.max.x - b.min.x, h = b.max.y - b.min.y;
-    // Leave subtle breathing room for the floating top toolbar and bottom swatch dock
-    this.viewHeightMm = Math.max(h * 1.18, (w / aspect) * 1.1);
+    // Reserve breathing room at top so the 2-row toolbar never obscures the first rows of the sheet
+    this.viewHeightMm = Math.max(h * 1.28, (w / aspect) * 1.14);
     this.camera.zoom = 1;
-    this.camera.position.set((b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2, 50);
+    const topShift = this.viewHeightMm * 0.045;
+    this.camera.position.set((b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2 + topShift, 50);
     this.updateCamera();
   }
 
@@ -407,13 +408,17 @@ export class Preview {
     return bestD <= Math.max((s.idMm + s.wireMm) / 2, l.sx * 0.52) ? best : null;
   }
 
-  /** PNG data URL of the current view, optionally with transparent background and without UI overlays or gap markers. */
+  /** PNG data URL of the current view, optionally with transparent background and without UI overlays, guides, or gap markers. */
   toPNG(transparent = false): string {
     const prevBg = this.scene.background;
     const prevHover = this.hoverGroup?.visible;
     const prevBand = this.rowBand?.visible;
+    const prevGuides = this.guides?.visible;
+    const prevOverlay = this.overlay?.visible;
     if (this.hoverGroup) this.hoverGroup.visible = false;
     if (this.rowBand) this.rowBand.visible = false;
+    if (this.guides) this.guides.visible = false;
+    if (this.overlay) this.overlay.visible = false;
     // Hide gap placeholder markers during PNG export so cut-outs are truly empty
     const p = this.pattern, mesh = this.mesh;
     if (p && mesh) {
@@ -435,6 +440,8 @@ export class Preview {
     this.scene.background = prevBg;
     if (this.hoverGroup && prevHover !== undefined) this.hoverGroup.visible = prevHover;
     if (this.rowBand && prevBand !== undefined) this.rowBand.visible = prevBand;
+    if (this.guides && prevGuides !== undefined) this.guides.visible = prevGuides;
+    if (this.overlay && prevOverlay !== undefined) this.overlay.visible = prevOverlay;
     this.updateColors();
     this.dirty = true;
     return url;

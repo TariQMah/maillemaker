@@ -1,12 +1,12 @@
 import { aspectRatio, e41FitLabel, findRingSize, RING_SIZES, ringSizeId } from "../core/ring-sizes.ts";
-// New / open / save project files, interactive spotlight walkthrough tour, and exports.
-import { patternStats, rowChartText } from "../core/counts.ts";
+// New / open / save project files, immediate autosave (MM-05), interactive spotlight tour, and fabrication exports (MM-04).
+import { fabricationReportText, patternStats } from "../core/counts.ts";
 import { kitRings } from "../core/inventory.ts";
 import { newPattern } from "../core/pattern.ts";
 import { parseProjectFile, toProjectFile, type ProjectFile } from "../core/project-file.ts";
 import { drawChart } from "./chart-image.ts";
 import type { Preview } from "./preview.ts";
-import { current, layout, onRefresh, resetDocs, setStatus, STARTER_PALETTE, state, type DraftName } from "./state.ts";
+import { current, layout, notifyMetaChange, onMetaChange, onRefresh, resetDocs, setStatus, STARTER_PALETTE, state, type DraftName } from "./state.ts";
 
 /** Optional image-import state saved inside the project file. */
 export const imageHooks = {
@@ -14,6 +14,11 @@ export const imageHooks = {
   clear: () => {},
   restore: async (_img: NonNullable<ProjectFile["image"]>): Promise<void> => {},
 };
+
+function fileSlug(): string {
+  const base = (state.projectName || "maille-project").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  return base || "maille-project";
+}
 
 function download(name: string, href: string): void {
   const a = Object.assign(document.createElement("a"), { href, download: name });
@@ -29,20 +34,35 @@ function downloadText(name: string, text: string, type = "text/plain"): void {
 }
 
 export function projectJson(draft: DraftName = state.view): string {
-  return JSON.stringify(toProjectFile(current(draft), { ringsPerHour: state.ringsPerHour, image: imageHooks.saved(draft) }));
+  return JSON.stringify(
+    toProjectFile(current(draft), {
+      projectName: state.projectName,
+      // Explicitly serialize null when cleared so fresh-tab recovery never restores a stale speed (MM-05)
+      ringsPerHour: state.ringsPerHour ?? null,
+      completedRows: [...state.completedRows].sort((a, b) => a - b),
+      image: imageHooks.saved(draft),
+    }),
+  );
 }
 
 export function chartPng(draft: DraftName = state.view): string {
-  const p = current(draft), s = patternStats(p, layout()!);
-  return drawChart(p, `${p.ringSizes[0]} E4-1 · ${p.cols} × ${p.rows} · ${s.total.toLocaleString()} rings`).toDataURL("image/png");
+  const p = current(draft), l = layout()!;
+  const s = patternStats(p, l);
+  const title = `${state.projectName || "Maillemaker"} · ${p.ringSizes[0]} E4-1 (${p.rowMode}) · ${p.cols} × ${p.rows} · ${s.total.toLocaleString()} rings`;
+  const sub = `Est. ${(s.widthMm / 25.4).toFixed(1)} × ${(s.heightMm / 25.4).toFixed(1)} in (${(s.widthMm / 10).toFixed(1)} × ${(s.heightMm / 10).toFixed(1)} cm) · Row 1 at top, left → right · Dashed ○ = gap`;
+  return drawChart(p, title, sub).toDataURL("image/png");
 }
 
 export async function loadProject(json: string): Promise<void> {
   const f = parseProjectFile(json);
   findRingSize(f.pattern.ringSizes[0]);
-  state.ringsPerHour = f.ringsPerHour;
-  (document.getElementById("rph") as HTMLInputElement).value = f.ringsPerHour ? String(f.ringsPerHour) : "";
-  await resetDocs(f.pattern);
+  state.ringsPerHour = typeof f.ringsPerHour === "number" && f.ringsPerHour > 0 ? f.ringsPerHour : undefined;
+  const rphInput = document.getElementById("rph") as HTMLInputElement | null;
+  if (rphInput) rphInput.value = state.ringsPerHour ? String(state.ringsPerHour) : "";
+  const name = f.projectName ?? "Untitled Inlay";
+  const nameInput = document.getElementById("project-name") as HTMLInputElement | null;
+  if (nameInput) nameInput.value = name;
+  await resetDocs(f.pattern, name, f.completedRows ?? []);
   imageHooks.clear();
   if (f.image) await imageHooks.restore(f.image);
 }
@@ -51,21 +71,47 @@ const AUTOSAVE_KEY = "maillemaker:autosave:v1";
 const TUTORIAL_KEY = "maillemaker:tour:seen:v2";
 let autosaveTimer = 0;
 
-/** Save the user's design to this browser after every change, so a reload never loses work. */
+function updateSaveIndicator(): void {
+  const el = document.getElementById("save-indicator");
+  if (!el) return;
+  el.textContent = state.dirty ? "Autosaved*" : "Saved";
+  el.classList.toggle("dirty", state.dirty);
+  el.title = state.dirty ? "Autosaved in this browser — click Save to download a backup file" : "Saved";
+}
+
+export function saveAutosaveNow(): void {
+  try {
+    localStorage.setItem(AUTOSAVE_KEY, projectJson("mine"));
+  } catch {
+    try {
+      localStorage.setItem(
+        AUTOSAVE_KEY,
+        JSON.stringify(
+          toProjectFile(current("mine"), {
+            projectName: state.projectName,
+            ringsPerHour: state.ringsPerHour ?? null,
+            completedRows: [...state.completedRows].sort((a, b) => a - b),
+          }),
+        ),
+      );
+    } catch {
+      setStatus("Autosave skipped: browser storage full. Use Save.", true);
+    }
+  }
+  updateSaveIndicator();
+}
+
+/** Save the user's design & metadata (speed, project name, weave progress) to browser storage automatically. */
 export function initAutosave(): void {
-  onRefresh(() => {
+  const schedule = () => {
+    updateSaveIndicator();
     clearTimeout(autosaveTimer);
-    autosaveTimer = window.setTimeout(() => {
-      try {
-        localStorage.setItem(AUTOSAVE_KEY, projectJson("mine"));
-      } catch {
-        try {
-          localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(toProjectFile(current("mine"), { ringsPerHour: state.ringsPerHour })));
-        } catch {
-          setStatus("Autosave skipped: browser storage full. Use Save.", true);
-        }
-      }
-    }, 400);
+    autosaveTimer = window.setTimeout(saveAutosaveNow, 300);
+  };
+  onRefresh(schedule);
+  onMetaChange(() => {
+    clearTimeout(autosaveTimer);
+    saveAutosaveNow();
   });
 }
 
@@ -84,8 +130,10 @@ export async function restoreAutosave(): Promise<boolean> {
 }
 
 export function saveProjectFile(): void {
-  downloadText("maille-project.maillemaker.json", projectJson("mine"), "application/json");
-  setStatus("Saved project file");
+  state.dirty = false;
+  saveAutosaveNow();
+  downloadText(`${fileSlug()}.maillemaker.json`, projectJson("mine"), "application/json");
+  setStatus(`Saved ${fileSlug()}.maillemaker.json`);
 }
 
 let openNewModalFn: (() => void) | null = null;
@@ -118,15 +166,15 @@ export function initSpotlightTour(opts: {
 
   const steps: TourStep[] = [
     {
-      selector: "#file-actions",
+      selector: window.innerWidth <= 640 ? "#btn-phone-menu" : "#file-actions",
       title: "New, Open & Save",
-      body: "Start a fresh sheet with any verified E4-1 ring size and grid size, open a saved .json design, or save your progress anytime.",
+      body: "Start a fresh sheet with any verified E4-1 ring size and grid size, open a saved .json design, or download a project backup anytime.",
       beforeShow: () => opts.onCloseDrawers(),
     },
     {
       selector: "#toolbar",
       title: "Tools & Numbered Colors",
-      body: "Pick colors with 1 tap or keys 1–9 (they stay open here). Use Brush to paint, Gap (E) for cut-outs, Fill for a connected area, Replace to swap a color across the whole sheet, and Hand to slide the view.",
+      body: "Pick colors with 1 tap or keys 1–9 (always open here). Use Brush to paint, Gap (E) for cut-outs, Fill for a connected area, Replace to swap a color across the whole sheet, and Hand to slide the view.",
       beforeShow: () => opts.onCloseDrawers(),
     },
     {
@@ -137,14 +185,14 @@ export function initSpotlightTour(opts: {
     },
     {
       selector: "#panel-right",
-      title: "Materials & Interactive Weave Guide",
-      body: "See live ring counts, finished inches, and weight in Materials. Switch to Weave Guide to tap any row and highlight it on the 3D metal as you weave.",
+      title: "Materials & Focused Weave Guide",
+      body: "See live ring counts, cut-out topology checks, spare-ring buffers, and weight in Materials. Tap any row in Weave Guide to launch Focused Build Mode.",
       beforeShow: () => opts.onFocusTab("right", "materials"),
     },
     {
-      selector: "#btn-open-export",
-      title: "Export & iPad Ready",
-      body: "Export transparent 3D PNGs, printable numbered build charts, or row lists. On iPad: pinch to zoom or resize images, 2-finger tap to Undo, 3-finger tap to Redo.",
+      selector: window.innerWidth <= 640 ? "#btn-phone-menu" : "#btn-open-export",
+      title: "Fabrication Exports & Touch",
+      body: "Export clean transparent 3D PNGs, numbered colorblind-friendly printable build charts, or row lists. On iPad: pinch to zoom or resize images, 2-finger tap to Undo, 3-finger tap to Redo.",
       beforeShow: () => {
         opts.onCloseDrawers();
         opts.onFocusTab("left", "colors");
@@ -173,16 +221,12 @@ export function initSpotlightTour(opts: {
       spot.style.width = `${width}px`;
       spot.style.height = `${height}px`;
 
-      // Smart card positioning so it never clips off-screen or covers the highlighted element
       const cardW = Math.min(350, vw - 24);
       const cardH = card.offsetHeight || 190;
       let cx = left;
       let cy = top + height + 12;
-      if (cy + cardH > vh - 12) {
-        cy = top - cardH - 12;
-      }
+      if (cy + cardH > vh - 12) cy = top - cardH - 12;
       if (cy < 12) {
-        // Place beside the target if tall (e.g. sidebars)
         cy = Math.min(vh - cardH - 12, Math.max(58, top + 20));
         cx = left + width + 12 + cardW <= vw ? left + width + 12 : Math.max(12, left - cardW - 12);
       }
@@ -207,7 +251,6 @@ export function initSpotlightTour(opts: {
     bodyEl.textContent = step.body;
     prevBtn.hidden = idx === 0;
     nextBtn.textContent = idx === steps.length - 1 ? "Finish" : "Next";
-    // Let drawers settle a frame before measuring bounding rect
     requestAnimationFrame(() => requestAnimationFrame(positionSpotlight));
   };
 
@@ -248,16 +291,30 @@ export function initSpotlightTour(opts: {
   let seen = false;
   try { seen = localStorage.getItem(TUTORIAL_KEY) === "1"; } catch {}
   if (!seen) {
-    // First-time visit: show interactive tour, then prompt New Pattern if no autosaved project
     window.setTimeout(() => startTour(!opts.hadAutosave), 320);
   } else if (!opts.hadAutosave) {
-    // Returning visitor with no saved project: prompt New Pattern setup cleanly
     window.setTimeout(() => openNewPatternDialog(), 250);
   }
 }
 
 export function initFiles(preview: Preview, onCloseDrawers?: () => void): void {
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+  // Platform-aware shortcut display (MM-09)
+  const isMac = /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent);
+  const modEl = document.getElementById("help-mod-keys");
+  if (modEl && isMac) {
+    modEl.innerHTML = "<kbd>⌘Z</kbd> / <kbd>⇧⌘Z</kbd> / <kbd>⌘S</kbd>";
+  }
+
+  // Project Name input
+  const nameInput = $<HTMLInputElement>("project-name");
+  nameInput.value = state.projectName;
+  nameInput.onchange = () => {
+    state.projectName = nameInput.value.trim() || "Untitled Inlay";
+    nameInput.value = state.projectName;
+    notifyMetaChange();
+  };
 
   document.querySelectorAll<HTMLDialogElement>("dialog.studio-dialog").forEach((dlg) => {
     dlg.addEventListener("click", (e) => {
@@ -268,12 +325,14 @@ export function initFiles(preview: Preview, onCloseDrawers?: () => void): void {
     });
   });
 
-  // New Pattern Dialog — includes verified E4-1 Ring Sizes & Base Color (Silver default)
+  // New Pattern Dialog — includes dirty warning, Project Name, Ring Size, Base Color
   const modalNew = $<HTMLDialogElement>("modal-new");
   const newCols = $<HTMLInputElement>("new-cols");
   const newRows = $<HTMLInputElement>("new-rows");
   const newRingSize = $<HTMLSelectElement>("new-ring-size");
   const newBaseColor = $<HTMLSelectElement>("new-base-color");
+  const newNameInput = $<HTMLInputElement>("new-project-name");
+  const dirtyWarn = $("new-dirty-warn");
 
   for (const s of RING_SIZES) {
     const o = document.createElement("option");
@@ -296,12 +355,18 @@ export function initFiles(preview: Preview, onCloseDrawers?: () => void): void {
     const p = current("mine");
     newCols.value = String(p.cols);
     newRows.value = String(p.rows);
+    newNameInput.value = "Untitled Inlay";
     newRingSize.value = RING_SIZES.some((r) => ringSizeId(r) === p.ringSizes[0]) ? p.ringSizes[0] : '16 SWG 1/4"';
     newBaseColor.value = "0";
+    dirtyWarn.hidden = !state.dirty;
     if (!modalNew.open) modalNew.showModal();
   };
   openNewModalFn = openNew;
   $("btn-new").onclick = openNew;
+  $("new-save-first").onclick = () => {
+    saveProjectFile();
+    dirtyWarn.hidden = true;
+  };
 
   modalNew.querySelectorAll<HTMLButtonElement>("[data-tpl-cols]").forEach((btn) => {
     btn.onclick = () => {
@@ -316,9 +381,11 @@ export function initFiles(preview: Preview, onCloseDrawers?: () => void): void {
     const rows = Math.max(2, Math.min(200, Math.round(Number(newRows.value) || 20)));
     const ringSize = newRingSize.value || '16 SWG 1/4"';
     const background = Number(newBaseColor.value) || 0;
+    const name = newNameInput.value.trim() || "Untitled Inlay";
     imageHooks.clear();
     const p = current("mine");
     state.color = background === 0 ? 1 : 0;
+    nameInput.value = name;
     await resetDocs(
       newPattern({
         cols,
@@ -329,14 +396,20 @@ export function initFiles(preview: Preview, onCloseDrawers?: () => void): void {
         background,
         relax: 0.5,
       }),
+      name,
+      [],
     );
     modalNew.close();
     setStatus(`Created ${cols}×${rows} ${ringSize} sheet`);
   };
 
-  // Save & Open (always visible in topbar!)
+  // Save & Open (with unsaved-changes guard on Open)
+  const triggerOpen = () => {
+    if (state.dirty && !window.confirm("You have unsaved edits on this sheet. Open another project file anyway?")) return;
+    $("file-open").click();
+  };
   $("btn-save").onclick = saveProjectFile;
-  $("btn-open").onclick = () => $("file-open").click();
+  $("btn-open").onclick = triggerOpen;
 
   $<HTMLInputElement>("file-open").onchange = async (e) => {
     const input = e.target as HTMLInputElement;
@@ -345,25 +418,58 @@ export function initFiles(preview: Preview, onCloseDrawers?: () => void): void {
     if (!file) return;
     try {
       await loadProject(await file.text());
+      saveAutosaveNow();
       setStatus(`Opened ${file.name}`);
     } catch (err) {
+      // Invalid file NEVER alters the active design (MM-03)
       setStatus(err instanceof Error ? err.message : String(err), true);
     }
   };
 
-  // Export Actions + Export Dialog
+  // Phone Compact File Menu (MM-02)
+  const phoneBtn = $("btn-phone-menu");
+  const phoneMenu = $("phone-menu");
+  const closePhoneMenu = () => {
+    phoneMenu.hidden = true;
+    phoneBtn.setAttribute("aria-expanded", "false");
+  };
+  phoneBtn.onclick = (e) => {
+    e.stopPropagation();
+    const willOpen = Boolean(phoneMenu.hidden);
+    phoneMenu.hidden = !willOpen;
+    phoneBtn.setAttribute("aria-expanded", String(willOpen));
+  };
+  document.addEventListener("pointerdown", (e) => {
+    if (!phoneMenu.hidden && !phoneMenu.contains(e.target as Node) && !phoneBtn.contains(e.target as Node)) {
+      closePhoneMenu();
+    }
+  });
+  $("pm-new").onclick = () => { closePhoneMenu(); openNew(); };
+  $("pm-open").onclick = () => { closePhoneMenu(); triggerOpen(); };
+  $("pm-save").onclick = () => { closePhoneMenu(); saveProjectFile(); };
+  $("pm-export").onclick = () => { closePhoneMenu(); $<HTMLDialogElement>("modal-export").showModal(); };
+  $("pm-help").onclick = () => { closePhoneMenu(); $<HTMLDialogElement>("modal-help").showModal(); };
+
+  // Export Actions + Export Dialog (using canonical fabrication reports & slugified project filenames)
   const exportPng = () => {
     const transparent = $<HTMLInputElement>("export-transparent")?.checked ?? false;
-    download("maille-preview.png", preview.toPNG(transparent));
-    setStatus("Exported preview PNG");
+    download(`${fileSlug()}-preview.png`, preview.toPNG(transparent));
+    setStatus(`Exported ${fileSlug()}-preview.png`);
   };
   const exportChart = () => {
-    download("maille-chart.png", chartPng());
-    setStatus("Exported printable build chart");
+    download(`${fileSlug()}-chart.png`, chartPng());
+    setStatus(`Exported ${fileSlug()}-chart.png`);
   };
   const exportRows = () => {
-    downloadText("maille-rows.txt", rowChartText(current()));
-    setStatus("Exported row-by-row build list");
+    const l = layout();
+    if (!l) return;
+    const text = fabricationReportText(current(), l, {
+      projectName: state.projectName,
+      ringsPerHour: state.ringsPerHour,
+      sparePct: state.sparePct,
+    });
+    downloadText(`${fileSlug()}-build-list.txt`, text);
+    setStatus(`Exported ${fileSlug()}-build-list.txt`);
   };
 
   $("btn-export-png").onclick = exportPng;
@@ -380,4 +486,5 @@ export function initFiles(preview: Preview, onCloseDrawers?: () => void): void {
   // Help Modal
   const modalHelp = $<HTMLDialogElement>("modal-help");
   $("btn-help").onclick = () => modalHelp.showModal();
+  updateSaveIndicator();
 }

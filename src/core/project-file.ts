@@ -33,8 +33,10 @@ export const patternSchema = z
 export const projectSchema = z.object({
   app: z.literal("maillemaker"),
   version: z.literal(1),
+  projectName: z.string().max(120).optional(),
   pattern: patternSchema,
-  ringsPerHour: z.number().positive().optional(),
+  ringsPerHour: z.number().positive().nullable().optional(),
+  completedRows: z.array(z.number().int().nonnegative()).optional(),
   image: z
     .object({
       dataUrl: z.string(),

@@ -213,7 +213,12 @@ export function initViewportInput(preview: Preview, onSaveShortcut?: () => void)
       return void setPattern(mirrorPoints(p, hit, state.mirror).reduce((q, h) => floodFill(q, h.row, h.col, state.color), p));
     }
     if (state.tool === "replace") {
-      return void setPattern(replaceColor(p, getRing(p, hit.row, hit.col), state.color));
+      const fromColor = getRing(p, hit.row, hit.col);
+      setPattern(replaceColor(p, fromColor, state.color));
+      const fromName = fromColor === EMPTY ? "gaps" : p.palette[fromColor]?.name ?? "color";
+      const toName = state.color === EMPTY ? "gaps" : p.palette[state.color]?.name ?? "color";
+      setStatus(`Replaced all ${fromName} with ${toName}`, false, true);
+      return;
     }
     drag = { mode: "brush", x: e.clientX, y: e.clientY, start: hit, last: hit, working: paint(p, [hit]) };
     show(drag.working!);
@@ -376,6 +381,38 @@ export function initViewportInput(preview: Preview, onSaveShortcut?: () => void)
     if (file) {
       e.preventDefault();
       await loadImageFile(file);
+    }
+  });
+
+  // ---------- Accessible Keyboard Canvas Navigation (MM-09) ----------
+  let kbCursor: RingHit = { row: 0, col: 0 };
+  vp.addEventListener("focus", () => {
+    const p = current();
+    kbCursor = {
+      row: Math.min(kbCursor.row, p.rows - 1),
+      col: Math.min(kbCursor.col, p.cols - 1),
+    };
+    preview.setHoverRings([kbCursor]);
+  });
+  vp.addEventListener("blur", () => preview.setHoverRings([]));
+  vp.addEventListener("keydown", (e) => {
+    const p = current();
+    let moved = false;
+    if (e.key === "ArrowUp") { kbCursor.row = Math.max(0, kbCursor.row - 1); moved = true; }
+    else if (e.key === "ArrowDown") { kbCursor.row = Math.min(p.rows - 1, kbCursor.row + 1); moved = true; }
+    else if (e.key === "ArrowLeft") { kbCursor.col = Math.max(0, kbCursor.col - 1); moved = true; }
+    else if (e.key === "ArrowRight") { kbCursor.col = Math.min(p.cols - 1, kbCursor.col + 1); moved = true; }
+    else if (e.key === "Enter") {
+      e.preventDefault();
+      setPattern(paint(p, [kbCursor]));
+      return;
+    }
+    if (moved) {
+      e.preventDefault();
+      const ringColor = getRing(p, kbCursor.row, kbCursor.col);
+      const colName = ringColor === EMPTY ? "gap" : p.palette[ringColor]?.name ?? "";
+      hud.textContent = `Col ${kbCursor.col + 1} · Row ${kbCursor.row + 1} · ${colName}`;
+      preview.setHoverRings(expandStrokeHits(p, [kbCursor]));
     }
   });
 

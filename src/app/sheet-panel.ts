@@ -1,16 +1,27 @@
 import { changeRingSize, kitRings } from "../core/inventory.ts";
-// Sheet controls: ring size, grid size (rings / in / cm), quick presets, row mode, horizontal stretch & vertical drape.
+// Sheet controls: ring size, grid size (rings / in / cm), explicit resize strategy modal (MM-01), row mode, and 2D drape.
 import { gridForSize, patternStats } from "../core/counts.ts";
 import { layoutStretch2D } from "../core/e41-solver.ts";
-import { resized, type RowMode } from "../core/pattern.ts";
+import { countTrimmedRings, EMPTY, resized, scaledPattern, type Pattern, type ResizeAnchor, type RowMode } from "../core/pattern.ts";
 import { aspectRatio, e41FitLabel, findRingSize, RING_SIZES, ringSizeId } from "../core/ring-sizes.ts";
 import { current, ensureLayouts, layout, onRefresh, resolveLayout, setPattern, setStatus, state } from "./state.ts";
 
 const MM_PER = { in: 25.4, cm: 10, rings: 1 };
 type SizeMode = keyof typeof MM_PER;
 let sizeMode: SizeMode = "rings";
+let applySeq = 0;
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+function hasPaintedArtwork(p: Pattern): boolean {
+  let first: number | null = null;
+  for (const r of p.rings) {
+    if (r === EMPTY) return true;
+    if (first === null) first = r;
+    else if (r !== first) return true;
+  }
+  return false;
+}
 
 function render(): void {
   const p = current(), l = layout();
@@ -57,6 +68,91 @@ function render(): void {
   }
 }
 
+interface PendingResize {
+  before: Pattern;
+  beforeLayout: NonNullable<ReturnType<typeof layout>>;
+  nextBase: Pattern; // ringSize / stretch / rowMode already applied, original grid dimensions
+  nextLayout: NonNullable<ReturnType<typeof layout>>;
+  targetCols: number;
+  targetRows: number;
+  isRingSizeChange: boolean;
+}
+
+let pendingResize: PendingResize | null = null;
+
+function openResizeDialog(req: PendingResize): void {
+  pendingResize = req;
+  const dlg = $<HTMLDialogElement>("modal-resize");
+  const keepGridRadio = dlg.querySelector<HTMLInputElement>('input[value="keep-grid"]')!;
+  const scaleRadio = dlg.querySelector<HTMLInputElement>('input[value="scale"]')!;
+  const padRadio = dlg.querySelector<HTMLInputElement>('input[value="pad-crop"]')!;
+  const keepGridCard = keepGridRadio.closest<HTMLElement>(".radio-card")!;
+  const anchorWrap = $("resize-anchor-wrap");
+  const anchorSel = $<HTMLSelectElement>("resize-anchor");
+
+  // "Keep ring grid" only makes sense when ring size changed; for direct dimension edits, offer Scale vs Pad/Crop
+  keepGridCard.hidden = !req.isRingSizeChange;
+  if (req.isRingSizeChange) keepGridRadio.checked = true;
+  else padRadio.checked = true;
+  anchorSel.value = "center";
+
+  const updatePreviewInfo = () => {
+    const strategy = dlg.querySelector<HTMLInputElement>('input[name="resize-strategy"]:checked')?.value ?? "keep-grid";
+    anchorWrap.hidden = strategy !== "pad-crop";
+
+    const beforeStats = patternStats(req.before, req.beforeLayout);
+    const previewPat = buildResizedPattern(req, strategy, anchorSel.value as ResizeAnchor);
+    const afterStats = patternStats(previewPat, req.nextLayout);
+
+    const compare = $("resize-compare");
+    compare.replaceChildren();
+    const mk = (heading: string, p: Pattern, st: ReturnType<typeof patternStats>) => {
+      const box = document.createElement("div");
+      box.className = "resize-box";
+      const h = document.createElement("strong");
+      h.textContent = heading;
+      box.append(
+        h,
+        `${p.ringSizes[0]}\n`,
+        document.createElement("br"),
+        `${p.cols} × ${p.rows} (${st.total.toLocaleString()} rings)`,
+        document.createElement("br"),
+        `Est. ${(st.widthMm / 25.4).toFixed(1)} × ${(st.heightMm / 25.4).toFixed(1)} in · ${Math.round(st.weightGrams)} g`,
+      );
+      return box;
+    };
+    compare.append(mk("Before", req.before, beforeStats), mk("After", previewPat, afterStats));
+
+    const warn = $("resize-trim-warn");
+    if (strategy === "pad-crop") {
+      const trimmed = countTrimmedRings(req.before, req.targetCols, req.targetRows, anchorSel.value as ResizeAnchor);
+      if (trimmed > 0) {
+        warn.textContent = `This will crop ${trimmed.toLocaleString()} existing ring slot${trimmed === 1 ? "" : "s"} outside the new bounds (Undo restores them).`;
+        warn.hidden = false;
+      } else {
+        warn.hidden = true;
+      }
+    } else {
+      warn.hidden = true;
+    }
+  };
+
+  dlg.querySelectorAll<HTMLInputElement>('input[name="resize-strategy"]').forEach((r) => (r.onchange = updatePreviewInfo));
+  anchorSel.onchange = updatePreviewInfo;
+  updatePreviewInfo();
+  if (!dlg.open) dlg.showModal();
+}
+
+function buildResizedPattern(req: PendingResize, strategy: string, anchor: ResizeAnchor): Pattern {
+  if (strategy === "keep-grid") {
+    return req.nextBase;
+  }
+  if (strategy === "scale") {
+    return scaledPattern(req.nextBase, req.targetCols, req.targetRows, req.nextBase.rowMode);
+  }
+  return resized(req.nextBase, req.targetCols, req.targetRows, 0, req.nextBase.rowMode, anchor);
+}
+
 async function apply(change: {
   ringSize?: string;
   stretchX?: number;
@@ -66,36 +162,74 @@ async function apply(change: {
   h?: number;
   forceRings?: boolean;
 }): Promise<void> {
-  let p = current();
+  const seq = ++applySeq;
+  const before = current();
   const prevL = layout();
-  const prev = prevL ? patternStats(p, prevL) : null;
-  if (change.ringSize) p = changeRingSize(p, change.ringSize);
+  if (!prevL) return;
+  const prevStats = patternStats(before, prevL);
+
+  let nextBase = before;
+  if (change.ringSize) nextBase = changeRingSize(nextBase, change.ringSize);
   if (change.stretchX !== undefined || change.stretchY !== undefined) {
-    const curStretch = state.layouts && prevL ? layoutStretch2D(state.layouts, prevL) : { stretchX: 0.5, stretchY: 0.5 };
-    p = {
-      ...p,
-      stretchX: change.stretchX ?? p.stretchX ?? curStretch.stretchX,
-      stretchY: change.stretchY ?? p.stretchY ?? curStretch.stretchY,
+    const curStretch = state.layouts ? layoutStretch2D(state.layouts, prevL) : { stretchX: 0.5, stretchY: 0.5 };
+    nextBase = {
+      ...nextBase,
+      stretchX: change.stretchX ?? nextBase.stretchX ?? curStretch.stretchX,
+      stretchY: change.stretchY ?? nextBase.stretchY ?? curStretch.stretchY,
     };
   }
-  if (change.rowMode) p = resized(p, p.cols, p.rows, 0, change.rowMode);
-  const layouts = await ensureLayouts(p.ringSizes[0]);
-  const l = resolveLayout(layouts, p);
-  if (!l) return;
+  if (change.rowMode) nextBase = resized(nextBase, nextBase.cols, nextBase.rows, 0, change.rowMode);
 
+  let layouts;
+  try {
+    layouts = await ensureLayouts(nextBase.ringSizes[0]);
+  } catch (error) {
+    if (seq !== applySeq) return;
+    render();
+    setStatus(error instanceof Error ? error.message : String(error), true);
+    return;
+  }
+  // Drop stale async solver response if a newer change was initiated while solving (MM-01)
+  if (seq !== applySeq) return;
+  const nextL = resolveLayout(layouts, nextBase);
+  if (!nextL) return;
+
+  let targetCols = nextBase.cols;
+  let targetRows = nextBase.rows;
   if (change.w !== undefined && change.h !== undefined) {
     if (sizeMode === "rings" || change.forceRings) {
-      p = resized(p, Math.max(2, Math.round(change.w)), Math.max(2, Math.round(change.h)));
+      targetCols = Math.max(2, Math.min(200, Math.round(change.w)));
+      targetRows = Math.max(2, Math.min(200, Math.round(change.h)));
     } else {
-      const g = gridForSize(change.w * MM_PER[sizeMode], change.h * MM_PER[sizeMode], p, l);
-      p = resized(p, g.cols, g.rows);
+      const g = gridForSize(change.w * MM_PER[sizeMode], change.h * MM_PER[sizeMode], nextBase, nextL);
+      targetCols = Math.max(2, Math.min(200, g.cols));
+      targetRows = Math.max(2, Math.min(200, g.rows));
     }
-  } else if (sizeMode !== "rings" && prev && (change.ringSize || change.stretchX !== undefined || change.stretchY !== undefined)) {
-    const g = gridForSize(prev.widthMm, prev.heightMm, p, l);
-    p = resized(p, g.cols, g.rows);
+  } else if (sizeMode !== "rings" && change.ringSize) {
+    // In physical-size mode, calculate the grid that would match the previous physical inches/cm
+    const g = gridForSize(prevStats.widthMm, prevStats.heightMm, nextBase, nextL);
+    targetCols = Math.max(2, Math.min(200, g.cols));
+    targetRows = Math.max(2, Math.min(200, g.rows));
   }
+
+  const gridChanged = targetCols !== nextBase.cols || targetRows !== nextBase.rows;
+  // Never silently translate, crop, or pad a sheet that already has painted artwork! (MM-01)
+  if (gridChanged && hasPaintedArtwork(before)) {
+    openResizeDialog({
+      before,
+      beforeLayout: prevL,
+      nextBase,
+      nextLayout: nextL,
+      targetCols,
+      targetRows,
+      isRingSizeChange: Boolean(change.ringSize),
+    });
+    return;
+  }
+
+  const finalPattern = gridChanged ? resized(nextBase, targetCols, targetRows, 0, nextBase.rowMode, "center") : nextBase;
   try {
-    await setPattern(p);
+    await setPattern(finalPattern);
     setStatus("");
   } catch (error) {
     await ensureLayouts(current().ringSizes[0]);
@@ -146,6 +280,31 @@ export function initSheetPanel(): void {
       apply({ w: cols, h: rows, forceRings: true });
     };
   });
+
+  // Resize confirmation modal buttons
+  const resizeDlg = $<HTMLDialogElement>("modal-resize");
+  const cancelResize = async () => {
+    pendingResize = null;
+    resizeDlg.close();
+    await ensureLayouts(current().ringSizes[0]);
+    render();
+  };
+  $("resize-cancel").onclick = cancelResize;
+  resizeDlg.addEventListener("cancel", (e) => {
+    e.preventDefault();
+    cancelResize();
+  });
+  $("resize-apply").onclick = async () => {
+    if (!pendingResize) return;
+    const req = pendingResize;
+    const strategy = resizeDlg.querySelector<HTMLInputElement>('input[name="resize-strategy"]:checked')?.value ?? "keep-grid";
+    const anchor = $<HTMLSelectElement>("resize-anchor").value as ResizeAnchor;
+    const next = buildResizedPattern(req, strategy, anchor);
+    pendingResize = null;
+    resizeDlg.close();
+    await setPattern(next);
+    setStatus(`Updated sheet to ${next.cols} × ${next.rows} (${next.ringSizes[0]})`, false, true);
+  };
 
   onRefresh(render);
 }

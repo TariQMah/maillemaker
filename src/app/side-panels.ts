@@ -1,11 +1,11 @@
-// Zero-glitch palette editor, always-open numbered toolbar swatches, materials breakdown, interactive weave guide, and draft switcher.
+// Zero-glitch palette editor, numbered toolbar swatches, materials + topology checker, Focused Build Mode bar, and draft switcher.
 import { patternStats, rowChart, rowChartText } from "../core/counts.ts";
-import { fillSheet } from "../core/edit.ts";
+import { analyzeTopology, fillSheet } from "../core/edit.ts";
 import { kitRings } from "../core/inventory.ts";
 import { EMPTY, type PaletteColor } from "../core/pattern.ts";
 import { findRingSize } from "../core/ring-sizes.ts";
 import type { Preview } from "./preview.ts";
-import { adoptClaude, current, discardClaude, layout, onRefresh, setPattern, setStatus, showDraft, STARTER_PALETTE, state } from "./state.ts";
+import { adoptClaude, current, discardClaude, layout, notifyMetaChange, onRefresh, setPattern, setStatus, showDraft, STARTER_PALETTE, state } from "./state.ts";
 
 const $ = (id: string) => document.getElementById(id)!;
 
@@ -20,7 +20,6 @@ const NEW_COLOR_CYCLE = ["#1c4ec4", "#1c7a32", "#6c2eb8", "#d85a8c", "#147c7e", 
 let previewRef: Preview | null = null;
 let onSelectToolCallback: ((tool: "brush" | "eraser") => void) | null = null;
 let onOpenColorsTabCallback: (() => void) | null = null;
-const completedRows = new Set<number>();
 let lastRowCount = 0;
 let lastPaletteSig = "";
 let lastPaletteLen = 0;
@@ -88,7 +87,6 @@ function paletteSignature(palette: PaletteColor[]): string {
   return palette.map((c) => `${c.name}|${c.hex}|${c.stock ?? ""}`).join(";");
 }
 
-/** Persistent numbered color swatches right inside the toolbar — never vanishes when clicked! */
 function renderToolbarSwatches(): void {
   const p = current();
   const bar = document.getElementById("toolbar-swatches");
@@ -168,6 +166,7 @@ function renderPalette(force = false): void {
     selectBtn.onclick = () => selectColor(i, true);
 
     const name = el("input", { type: "text", value: c.name, title: "Color name", placeholder: "Name" });
+    name.setAttribute("aria-label", `Color ${i + 1} name`);
     name.onfocus = () => { if (state.color !== i) selectColor(i); };
     name.onchange = () => {
       const trimmed = name.value.trim() || `color ${i + 1}`;
@@ -182,6 +181,7 @@ function renderPalette(force = false): void {
       title: "Rings on hand for this ring size",
       value: c.stock === undefined ? "" : String(c.stock),
     });
+    stock.setAttribute("aria-label", `Stock count for ${c.name}`);
     stock.onfocus = () => { if (state.color !== i) selectColor(i); };
     stock.onchange = () => {
       lastPaletteSig = "";
@@ -194,8 +194,7 @@ function renderPalette(force = false): void {
       value: c.hex,
       title: `Pick color for ${c.name}`,
     });
-    colorInput.setAttribute("aria-label", `Pick color for ${c.name}`);
-    // Live GPU preview while dragging color picker — NO DOM destruction!
+    colorInput.setAttribute("aria-label", `Pick hex color for ${c.name}`);
     colorInput.oninput = () => {
       const hex = colorInput.value;
       selectBtn.style.background = hex;
@@ -219,10 +218,12 @@ function renderPalette(force = false): void {
       title: p.palette.length <= 1 ? "At least one color is required" : `Remove ${c.name}`,
       disabled: p.palette.length <= 1,
     });
+    del.setAttribute("aria-label", `Remove ${c.name}`);
     del.onclick = (e) => {
       e.stopPropagation();
       const cur = current();
       if (cur.palette.length <= 1) return;
+      const usedCount = cur.rings.filter((r) => r === i).length;
       const palette = cur.palette.filter((_, j) => j !== i);
       const rings = cur.rings.map((r) => (r === EMPTY ? r : r === i ? 0 : r > i ? r - 1 : r));
       if (state.color === i) state.color = 0;
@@ -230,6 +231,9 @@ function renderPalette(force = false): void {
       lastPaletteSig = "";
       lastPaletteLen = 0;
       setPattern({ ...cur, palette, rings });
+      if (usedCount > 0) {
+        setStatus(`Removed ${c.name} (${usedCount.toLocaleString()} rings reassigned)`, false, true);
+      }
     };
 
     row.append(selectBtn, name, stock, colorInput, del);
@@ -262,14 +266,37 @@ function renderStats(): void {
     cards.append(card);
   };
   addCard("Total Rings", s.total.toLocaleString(), `${p.cols} × ${p.rows} grid`);
-  addCard("Finished Size", `${(s.widthMm / 25.4).toFixed(1)} × ${(s.heightMm / 25.4).toFixed(1)} in`, `${(s.widthMm / 10).toFixed(1)} × ${(s.heightMm / 10).toFixed(1)} cm`);
-  addCard("Weight", `${Math.round(s.weightGrams)} g`, `${(s.weightGrams / 28.35).toFixed(1)} oz`);
+  addCard("Est. Size", `${(s.widthMm / 25.4).toFixed(1)} × ${(s.heightMm / 25.4).toFixed(1)} in`, `${(s.widthMm / 10).toFixed(1)} × ${(s.heightMm / 10).toFixed(1)} cm`);
+  addCard("Est. Weight", `${Math.round(s.weightGrams)} g`, `${(s.weightGrams / 28.35).toFixed(1)} oz`);
   addCard("Est. Time", s.hours === undefined ? "—" : `${s.hours.toFixed(1)} hrs`, s.hours === undefined ? "set speed below" : `@ ${state.ringsPerHour}/hr`);
 
+  // Cut-out / Gap physical buildability topology check (MM-10)
+  const topoEl = document.getElementById("topology-status");
+  if (topoEl) {
+    const topo = analyzeTopology(p);
+    if (!topo.hasGaps) {
+      topoEl.hidden = true;
+    } else {
+      topoEl.hidden = false;
+      const issues: string[] = [];
+      if (topo.floatingRings > 0) issues.push(`${topo.floatingRings} unlinked floating ring${topo.floatingRings === 1 ? "" : "s"}`);
+      if (topo.pieces > 1) issues.push(`${topo.pieces} disconnected pieces`);
+      if (topo.danglingRings > 0 && issues.length === 0) issues.push(`${topo.danglingRings} single-link edge ring${topo.danglingRings === 1 ? "" : "s"}`);
+      if (issues.length) {
+        topoEl.className = "topology-card warn";
+        topoEl.textContent = `⚠ Cut-out check: ${issues.join(" · ")}.`;
+      } else {
+        topoEl.className = "topology-card";
+        topoEl.textContent = "✓ Cut-out check: all rings interlocked (1 solid piece).";
+      }
+    }
+  }
+
+  const spare = state.sparePct;
   const table = $("counts") as HTMLTableElement;
   table.replaceChildren();
   const head = table.insertRow();
-  for (const t of ["Color", "Rings", "Stock", "Status"]) head.append(el("th", { textContent: t }));
+  for (const t of ["Color", spare > 0 ? `Need (+${spare}%)` : "Rings", "Stock", "Status"]) head.append(el("th", { textContent: t }));
   for (const c of s.colors) {
     const tr = table.insertRow();
     const dot = el("span", { className: "dot" });
@@ -280,13 +307,15 @@ function renderStats(): void {
     if (material?.ringSize === p.ringSizes[0]) {
       finish.append(el("a", { className: "sku", href: material.url, target: "_blank", rel: "noopener noreferrer", textContent: material.sku, title: material.supplier }));
     }
-    tr.insertCell().textContent = c.count.toLocaleString();
+    const need = spare > 0 ? Math.ceil(c.count * (1 + spare / 100)) : c.count;
+    tr.insertCell().textContent = need.toLocaleString();
     tr.insertCell().textContent = c.stock === undefined ? "–" : (c.estimatedStock ? "≈" : "") + c.stock.toLocaleString();
     const short = tr.insertCell();
+    const shortfall = c.stock === undefined ? 0 : Math.max(0, need - c.stock);
     if (c.stock === undefined) {
       short.textContent = "—";
-    } else if (c.shortfall > 0) {
-      short.textContent = `−${c.shortfall.toLocaleString()}`;
+    } else if (shortfall > 0) {
+      short.textContent = `−${shortfall.toLocaleString()}`;
       short.className = "short";
     } else {
       short.textContent = "OK";
@@ -298,9 +327,43 @@ function renderStats(): void {
   renderWeaveGuide(p);
 }
 
+function setActiveBuildRow(row: number | null): void {
+  const p = current();
+  state.highlightedRow = row !== null && row >= 0 && row < p.rows ? row : null;
+  previewRef?.setHighlightedRow(state.highlightedRow);
+  renderWeaveGuide(p);
+}
+
+function renderBuildModeBar(p: ReturnType<typeof current>, rows: ReturnType<typeof rowChart>): void {
+  const bar = document.getElementById("build-bar");
+  if (!bar) return;
+  const r = state.highlightedRow;
+  if (r === null || r < 0 || r >= rows.length) {
+    bar.hidden = true;
+    return;
+  }
+  bar.hidden = false;
+  const isDone = state.completedRows.has(r);
+  $("build-bar-row").textContent = `Row ${r + 1} / ${rows.length}${isDone ? " ✓" : ""}`;
+  ($("build-prev") as HTMLButtonElement).disabled = r <= 0;
+  ($("build-next") as HTMLButtonElement).disabled = r >= rows.length - 1;
+  $("build-done").textContent = isDone ? "Uncheck" : "Done ✓";
+
+  const runsEl = $("build-bar-runs");
+  runsEl.replaceChildren();
+  for (const run of rows[r]) {
+    const dot = el("span", { className: "dot" + (run.color === EMPTY ? " is-gap" : "") });
+    if (run.color !== EMPTY) dot.style.background = p.palette[run.color]?.hex ?? "#f0f";
+    const label = run.color === EMPTY ? "gap" : p.palette[run.color]?.name ?? String(run.color);
+    runsEl.append(el("span", { className: "build-run-pill" }, dot, `${run.length} ${label}`));
+  }
+}
+
 function renderWeaveGuide(p: ReturnType<typeof current>): void {
   if (p.rows !== lastRowCount) {
-    completedRows.clear();
+    if (lastRowCount > 0) {
+      for (const r of [...state.completedRows]) if (r >= p.rows) state.completedRows.delete(r);
+    }
     lastRowCount = p.rows;
     if (state.highlightedRow !== null && state.highlightedRow >= p.rows) {
       state.highlightedRow = null;
@@ -310,19 +373,21 @@ function renderWeaveGuide(p: ReturnType<typeof current>): void {
   const container = $("weave-rows");
   container.replaceChildren();
   const rows = rowChart(p);
-  const doneCount = [...completedRows].filter((r) => r < rows.length).length;
+  const doneCount = [...state.completedRows].filter((r) => r < rows.length).length;
   $("weave-progress-text").textContent = `${doneCount} / ${rows.length} rows woven`;
   $("weave-progress-fill").style.width = `${rows.length ? Math.round((doneCount / rows.length) * 100) : 0}%`;
 
   rows.forEach((runs, r) => {
-    const isDone = completedRows.has(r);
+    const isDone = state.completedRows.has(r);
     const isActive = state.highlightedRow === r;
     const item = el("div", { className: "weave-row-item" + (isDone ? " done" : "") + (isActive ? " active" : "") });
     const cb = el("input", { type: "checkbox", checked: isDone, title: `Mark row ${r + 1} woven` });
+    cb.setAttribute("aria-label", `Mark row ${r + 1} woven`);
     cb.onclick = (e) => {
       e.stopPropagation();
-      if (cb.checked) completedRows.add(r);
-      else completedRows.delete(r);
+      if (cb.checked) state.completedRows.add(r);
+      else state.completedRows.delete(r);
+      notifyMetaChange();
       renderWeaveGuide(current());
     };
     const num = el("span", { className: "weave-row-num", textContent: `R${r + 1}` });
@@ -333,14 +398,12 @@ function renderWeaveGuide(p: ReturnType<typeof current>): void {
       const label = run.color === EMPTY ? "gap" : p.palette[run.color]?.name ?? String(run.color);
       runsBox.append(el("span", { className: "run-chip" }, dot, `${run.length} ${label}`));
     }
-    item.onclick = () => {
-      state.highlightedRow = state.highlightedRow === r ? null : r;
-      previewRef?.setHighlightedRow(state.highlightedRow);
-      renderWeaveGuide(current());
-    };
+    item.onclick = () => setActiveBuildRow(state.highlightedRow === r ? null : r);
     item.append(cb, num, runsBox);
     container.append(item);
   });
+
+  renderBuildModeBar(p, rows);
 }
 
 function renderDrafts(): void {
@@ -382,34 +445,73 @@ export function initSidePanels(): void {
     lastPaletteSig = "";
     lastPaletteLen = 0;
     setPattern({ ...p, palette: starter, rings });
-    setStatus("Reset palette to starter colors");
+    setStatus("Reset palette to starter colors", false, true);
   };
 
   $("btn-fill-sheet").onclick = () => {
     const p = current();
-    setPattern(fillSheet(p, state.color, state.color !== EMPTY));
+    const unique = new Set(p.rings);
     const label = state.color === EMPTY ? "gaps" : p.palette[state.color]?.name ?? "active color";
-    setStatus(`Filled sheet with ${label}`);
+    // Protect against accidental wipe of finished artwork (MM-03)
+    if (unique.size > 1 && !window.confirm(`Fill the entire ${p.cols} × ${p.rows} sheet with ${label}? (You can Undo afterward.)`)) {
+      return;
+    }
+    setPattern(fillSheet(p, state.color, state.color !== EMPTY));
+    setStatus(`Filled sheet with ${label}`, false, true);
   };
 
   $("btn-reset-weave").onclick = () => {
-    completedRows.clear();
+    state.completedRows.clear();
     state.highlightedRow = null;
     previewRef?.setHighlightedRow(null);
+    notifyMetaChange();
     renderWeaveGuide(current());
   };
 
-  ($("rph") as HTMLInputElement).onchange = (e) => {
-    const v = Number((e.target as HTMLInputElement).value);
-    state.ringsPerHour = v > 0 ? v : undefined;
+  // Focused Build Mode Bar controls (MM-08)
+  $("build-prev").onclick = () => {
+    if (state.highlightedRow !== null && state.highlightedRow > 0) setActiveBuildRow(state.highlightedRow - 1);
+  };
+  $("build-next").onclick = () => {
+    if (state.highlightedRow !== null && state.highlightedRow < current().rows - 1) setActiveBuildRow(state.highlightedRow + 1);
+  };
+  $("build-done").onclick = () => {
+    const r = state.highlightedRow;
+    if (r === null) return;
+    if (state.completedRows.has(r)) {
+      state.completedRows.delete(r);
+    } else {
+      state.completedRows.add(r);
+      if (r < current().rows - 1) state.highlightedRow = r + 1;
+      previewRef?.setHighlightedRow(state.highlightedRow);
+    }
+    notifyMetaChange();
+    renderWeaveGuide(current());
+  };
+  $("build-exit").onclick = () => setActiveBuildRow(null);
+
+  // Spare % selector
+  ($("spare-pct") as HTMLSelectElement).onchange = (e) => {
+    state.sparePct = Number((e.target as HTMLSelectElement).value) || 0;
     renderStats();
   };
+
+  // Weaving speed: ALWAYS persist immediately including clearing to undefined/null (fixes MM-05!)
+  const onSpeedChange = (e: Event) => {
+    const raw = (e.target as HTMLInputElement).value.trim();
+    const v = Number(raw);
+    state.ringsPerHour = raw !== "" && v > 0 ? v : undefined;
+    renderStats();
+    notifyMetaChange();
+  };
+  ($("rph") as HTMLInputElement).onchange = onSpeedChange;
+  ($("rph") as HTMLInputElement).oninput = onSpeedChange;
 
   $("view-mine").onclick = () => showDraft("mine");
   $("view-claude").onclick = () => showDraft("claude");
   $("btn-adopt").onclick = async () => {
     await adoptClaude();
-    setStatus("Kept suggestion (Undo to go back)");
+    setStatus("Kept suggestion", false, true);
   };
   $("btn-discard").onclick = async () => {
     await discardClaude();

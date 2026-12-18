@@ -305,7 +305,7 @@ function initImportStudioModal(): void {
     render();
     updateOverlay();
     onOpenImageTab?.();
-    setStatus(`Pixelated & applied onto ${imp.cols} × ${imp.rows} rings`);
+    setStatus(`Pixelated & applied onto ${imp.cols} × ${imp.rows} rings`, false, true);
   };
 
   // Tracing overlay only

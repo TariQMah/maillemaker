@@ -14,18 +14,29 @@
   <body>
     <header class="topbar" id="topbar">
       <div class="topbar-left">
-        <button id="btn-drawer-left" class="icon-btn mobile-only" title="Colors, Image &amp; Sheet" aria-label="Toggle design panel">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        <button id="btn-drawer-left" class="icon-btn panel-toggle-btn" title="Toggle Design Panel" aria-label="Toggle design panel">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
         </button>
         <div class="brand" title="Maillemaker — European 4-in-1 Inlay Studio">
           <span class="brand-wordmark">Maillemaker</span>
         </div>
+        <input id="project-name" class="project-name-input" type="text" value="Untitled Inlay" maxlength="80" aria-label="Project name" title="Project name (used for saved files and exports)" />
         <div class="topbar-divider"></div>
         <div class="group file-actions" id="file-actions">
           <button id="btn-new" class="bar-btn" title="New pattern">New</button>
           <button id="btn-open" class="bar-btn" title="Open project file (.json)">Open</button>
-          <button id="btn-save" class="bar-btn" title="Save project (⌘S)">Save</button>
+          <button id="btn-save" class="bar-btn" title="Save project">Save</button>
           <input id="file-open" type="file" accept=".json,application/json" hidden />
+        </div>
+        <div class="phone-menu-wrap">
+          <button id="btn-phone-menu" class="bar-btn" type="button" aria-haspopup="menu" aria-expanded="false">File ▾</button>
+          <div id="phone-menu" class="phone-menu" role="menu" hidden>
+            <button type="button" role="menuitem" id="pm-new">New pattern…</button>
+            <button type="button" role="menuitem" id="pm-open">Open project…</button>
+            <button type="button" role="menuitem" id="pm-save">Save project</button>
+            <button type="button" role="menuitem" id="pm-export">Export…</button>
+            <button type="button" role="menuitem" id="pm-help">Tour &amp; Help</button>
+          </div>
         </div>
       </div>
 
@@ -39,19 +50,20 @@
       </div>
 
       <div class="topbar-right">
+        <span class="save-pill" id="save-indicator" title="Browser autosave status">Saved</span>
         <span class="status" id="status" role="status" aria-live="polite"></span>
         <div class="group">
-          <button id="btn-undo" class="icon-btn" title="Undo (⌘Z / 2-finger tap)" aria-label="Undo">
+          <button id="btn-undo" class="icon-btn" title="Undo (2-finger tap on touch)" aria-label="Undo">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
           </button>
-          <button id="btn-redo" class="icon-btn" title="Redo (⇧⌘Z / 3-finger tap)" aria-label="Redo">
+          <button id="btn-redo" class="icon-btn" title="Redo (3-finger tap on touch)" aria-label="Redo">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13"/></svg>
           </button>
         </div>
-        <button id="btn-help" class="icon-btn" title="Tour, Shortcuts &amp; iPad Gestures (?)" aria-label="Help and tour">?</button>
-        <button id="btn-open-export" class="primary-btn" title="Export PNG, chart, or build list">Export</button>
-        <button id="btn-drawer-right" class="icon-btn mobile-only" title="Materials &amp; Weave Guide" aria-label="Toggle materials panel">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
+        <button id="btn-help" class="icon-btn hide-phone" title="Tour, Shortcuts &amp; iPad Gestures (?)" aria-label="Help and tour">?</button>
+        <button id="btn-open-export" class="primary-btn hide-phone" title="Export PNG, chart, or build list">Export</button>
+        <button id="btn-drawer-right" class="icon-btn panel-toggle-btn" title="Toggle Materials &amp; Weave Guide" aria-label="Toggle materials panel">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
         </button>
       </div>
     </header>
@@ -92,7 +104,7 @@
             <span></span>
           </div>
           <div id="palette"></div>
-          <p class="hint">Click a numbered square (or press keys <kbd>1</kbd>–<kbd>9</kbd>) to paint with it. Click the Pick square to change its color. Press <kbd>E</kbd> for Gap.</p>
+          <p class="hint">Click a numbered square (or keys <kbd>1</kbd>–<kbd>9</kbd>) to paint. Click Pick to change color. Press <kbd>E</kbd> for Gap.</p>
         </div>
       </div>
 
@@ -183,7 +195,7 @@
     </aside>
 
     <main class="stage" id="stage">
-      <div id="viewport"></div>
+      <div id="viewport" role="application" tabindex="0" aria-label="Chainmaille inlay ring canvas. Use mouse, touch, or arrow keys and Enter to paint rings."></div>
       <div id="transform-overlay" class="transform-overlay" hidden>
         <div class="transform-box" id="transform-box">
           <button type="button" class="t-handle nw" data-handle="nw" aria-label="Resize top left"></button>
@@ -213,7 +225,7 @@
               <button data-tool="image" id="tool-move-image" class="tool-btn" title="Image (M) — Move &amp; resize tracing overlay (drag corners or pinch)">Image</button>
             </div>
 
-            <span class="sep"></span>
+            <span class="sep hide-phone"></span>
 
             <div class="tool-group compact" title="Brush size ([ and ] keys)">
               <span class="toolbar-mini-label">Size</span>
@@ -226,7 +238,7 @@
           <div class="toolbar-row secondary">
             <div class="toolbar-swatches" id="toolbar-swatches" aria-label="Quick numbered colors"></div>
 
-            <span class="sep"></span>
+            <span class="sep hide-phone"></span>
 
             <label class="mirror-select" title="Mirror strokes symmetrically">
               <select id="mirror-mode" aria-label="Mirror mode">
@@ -237,7 +249,7 @@
               </select>
             </label>
 
-            <span class="sep"></span>
+            <span class="sep hide-phone"></span>
 
             <div class="tool-group">
               <button id="btn-mirror-x" class="tool-btn small-tool" title="Flip pattern left/right">Flip ↔</button>
@@ -273,6 +285,21 @@
 
       <div class="busy" id="busy" hidden>Solving ring geometry…</div>
 
+      <!-- Focused Weave / Build Mode Bar (appears when a row is active in Weave Guide) -->
+      <div class="build-bar" id="build-bar" hidden aria-label="Active weaving row">
+        <div class="build-bar-head">
+          <strong id="build-bar-row">Row 1 / 20</strong>
+          <span class="hint" style="margin:0;">Left → right</span>
+          <div class="group">
+            <button type="button" id="build-prev" class="subtle-btn small" title="Previous row">‹ Prev</button>
+            <button type="button" id="build-done" class="primary-btn small" title="Mark row complete and advance">Done ✓</button>
+            <button type="button" id="build-next" class="subtle-btn small" title="Next row">Next ›</button>
+            <button type="button" id="build-exit" class="icon-btn" title="Exit row highlight" aria-label="Exit row highlight">×</button>
+          </div>
+        </div>
+        <div class="build-bar-runs" id="build-bar-runs"></div>
+      </div>
+
       <div class="hud-left" id="hud-coords">Ready</div>
 
       <div class="zoom-pill" aria-label="Zoom controls">
@@ -282,7 +309,7 @@
         <button id="btn-fit" title="Fit sheet to view (0)">Fit</button>
       </div>
 
-      <div class="toast" id="toast" hidden></div>
+      <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
     </main>
 
     <aside class="panel right" id="panel-right" aria-label="Materials and build guide">
@@ -295,10 +322,22 @@
         <div class="pane-scroll">
           <img id="inlay-reference" alt="Source artwork for the current inlay" hidden />
           <div class="metrics-grid" id="stats-cards"></div>
+          <p class="hint" style="margin-top:-4px;margin-bottom:10px;">Size &amp; weight are calculated estimates (bright aluminum, 2.7 g/cm³).</p>
           <dl class="stats" id="stats" hidden></dl>
+          <div id="topology-status" class="topology-card" hidden></div>
           <p id="size-warning" class="alert-warn" hidden></p>
 
-          <div class="section-head spaced"><h3>Ring breakdown</h3></div>
+          <div class="section-head spaced">
+            <h3>Ring breakdown</h3>
+            <label class="spare-select" title="Add spare ring buffer for ordering">
+              <span>Spare</span>
+              <select id="spare-pct" aria-label="Spare rings percentage">
+                <option value="0">+0%</option>
+                <option value="5">+5%</option>
+                <option value="10">+10%</option>
+              </select>
+            </label>
+          </div>
           <table class="counts" id="counts"></table>
 
           <label class="field spaced">Weaving speed (rings / hour)
@@ -318,7 +357,7 @@
           <div class="weave-progress-head">
             <div>
               <strong id="weave-progress-text">0 / 0 rows</strong>
-              <span class="hint">Tap a row to highlight it on the sheet</span>
+              <span class="hint">Tap any row to enter Focused Build Mode</span>
             </div>
             <button id="btn-reset-weave" class="ghost-btn small" title="Clear checked rows">Reset</button>
           </div>
@@ -342,6 +381,15 @@
         <button type="button" class="icon-btn" data-close-dialog aria-label="Close">×</button>
       </div>
       <form id="form-new" class="dialog-body">
+        <div id="new-dirty-warn" class="alert-warn" hidden>
+          <span>You have unsaved edits on your current sheet.</span>
+          <button type="button" id="new-save-first" class="subtle-btn small" style="margin-top:6px;">Save current project first</button>
+        </div>
+
+        <label class="field">Project name
+          <input id="new-project-name" type="text" value="Untitled Inlay" maxlength="80" />
+        </label>
+
         <label class="field">Ring size (all verified workable for E4-1)
           <select id="new-ring-size"></select>
         </label>
@@ -368,6 +416,58 @@
           <button type="submit" class="primary-btn">Create sheet</button>
         </div>
       </form>
+    </dialog>
+
+    <!-- Explicit Ring-Size & Canvas Resize Confirmation Modal (MM-01) -->
+    <dialog id="modal-resize" class="studio-dialog">
+      <div class="dialog-head">
+        <h3>Resize / Ring-Size Change</h3>
+        <button type="button" class="icon-btn" data-close-dialog aria-label="Close">×</button>
+      </div>
+      <div class="dialog-body">
+        <div class="resize-compare" id="resize-compare"></div>
+        <p id="resize-trim-warn" class="alert-warn" hidden></p>
+
+        <div class="micro-label spaced-sm">How should your existing artwork adjust?</div>
+        <div class="resize-modes" id="resize-modes">
+          <label class="radio-card">
+            <input type="radio" name="resize-strategy" value="keep-grid" checked />
+            <div>
+              <strong>Keep ring grid &amp; artwork</strong>
+              <span>Same ring count; physical finished size changes with ring size</span>
+            </div>
+          </label>
+          <label class="radio-card">
+            <input type="radio" name="resize-strategy" value="scale" />
+            <div>
+              <strong>Scale artwork to fill new grid</strong>
+              <span>Resamples existing rings across the new dimensions</span>
+            </div>
+          </label>
+          <label class="radio-card">
+            <input type="radio" name="resize-strategy" value="pad-crop" />
+            <div>
+              <strong>Keep rings 1:1 &amp; pad / crop canvas</strong>
+              <span>Adds or trims rows/columns around your chosen anchor</span>
+            </div>
+          </label>
+        </div>
+
+        <label class="field spaced-sm" id="resize-anchor-wrap" hidden>Anchor position
+          <select id="resize-anchor">
+            <option value="center">Center</option>
+            <option value="tl">Top-left</option>
+            <option value="tr">Top-right</option>
+            <option value="bl">Bottom-left</option>
+            <option value="br">Bottom-right</option>
+          </select>
+        </label>
+
+        <div class="dialog-foot">
+          <button type="button" class="subtle-btn" id="resize-cancel">Cancel</button>
+          <button type="button" class="primary-btn" id="resize-apply">Apply change</button>
+        </div>
+      </div>
     </dialog>
 
     <!-- Visual Image Crop & Pixelate Import Studio Modal -->
@@ -500,19 +600,19 @@
         <div class="export-list">
           <button type="button" id="modal-btn-png" class="export-card">
             <strong>3D Ring Preview (.png)</strong>
-            <span>Metallic render of the current view</span>
+            <span>Clean metallic render (excludes guides, overlays &amp; gap dots)</span>
           </button>
           <button type="button" id="modal-btn-chart" class="export-card">
             <strong>Printable Build Chart (.png)</strong>
-            <span>Numbered grid diagram with ring counts &amp; legend</span>
+            <span>Numbered colorblind-friendly grid, gap symbols &amp; legend</span>
           </button>
           <button type="button" id="modal-btn-rows" class="export-card">
-            <strong>Row-by-Row Assembly (.txt)</strong>
-            <span>Plain-text color run counts for weaving</span>
+            <strong>Fabrication Build List (.txt)</strong>
+            <span>Header, BOM counts, and row-by-row color runs</span>
           </button>
           <button type="button" id="modal-btn-json" class="export-card">
             <strong>Project File (.maillemaker.json)</strong>
-            <span>Full editable backup with palette, stock &amp; image</span>
+            <span>Full editable backup with palette, stock, weave progress &amp; image</span>
           </button>
         </div>
       </div>
@@ -521,7 +621,7 @@
     <!-- Help & Shortcuts Modal -->
     <dialog id="modal-help" class="studio-dialog">
       <div class="dialog-head">
-        <h3>Guide, Shortcuts &amp; iPad Gestures</h3>
+        <h3>Guide, Shortcuts &amp; Touch Gestures</h3>
         <button type="button" class="icon-btn" data-close-dialog aria-label="Close">×</button>
       </div>
       <div class="dialog-body">
@@ -536,7 +636,8 @@
               <li><span>Straight line</span><span><kbd>Shift</kbd> + drag</span></li>
               <li><span>Switch color / Size</span><span><kbd>1</kbd>–<kbd>9</kbd> / <kbd>[</kbd><kbd>]</kbd></span></li>
               <li><span>Guides / 2D-3D / Overlay</span><span><kbd>G</kbd> / <kbd>V</kbd> / <kbd>O</kbd></span></li>
-              <li><span>Undo / Redo / Save</span><span><kbd>⌘Z</kbd> / <kbd>⇧⌘Z</kbd> / <kbd>⌘S</kbd></span></li>
+              <li><span>Keyboard paint</span><span><kbd>Arrows</kbd> + <kbd>Enter</kbd></span></li>
+              <li><span>Undo / Redo / Save</span><span id="help-mod-keys"><kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd> / <kbd>Ctrl+S</kbd></span></li>
             </ul>
           </div>
           <div>

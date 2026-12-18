@@ -83,14 +83,64 @@ export function withRings(p: Pattern, changes: { row: number; col: number; color
   return { ...p, rings };
 }
 
-/** Resize keeping existing rings anchored top-left; new slots get `fill`. */
-export function resized(p: Pattern, cols: number, rows: number, fill = 0, rowMode = p.rowMode): Pattern {
+export type ResizeAnchor = "tl" | "tr" | "center" | "bl" | "br";
+
+/** Resize keeping existing rings positioned by `anchor`; new slots get `fill`. */
+export function resized(p: Pattern, cols: number, rows: number, fill = 0, rowMode = p.rowMode, anchor: ResizeAnchor = "tl"): Pattern {
   const next = newPattern({ cols, rows, rowMode, ringSize: p.ringSizes[0], palette: p.palette, background: fill, relax: p.relax });
+  const offC =
+    anchor === "tl" || anchor === "bl" ? 0 :
+    anchor === "tr" || anchor === "br" ? cols - p.cols :
+    Math.floor((cols - p.cols) / 2);
+  const offR =
+    anchor === "tl" || anchor === "tr" ? 0 :
+    anchor === "bl" || anchor === "br" ? rows - p.rows :
+    Math.floor((rows - p.rows) / 2);
   for (let r = 0; r < rows; r++) {
+    const srcR = r - offR;
     for (let c = 0; c < rowLength(next, r); c++) {
-      const old = getRing(p, r, c);
+      const srcC = c - offC;
+      const old = getRing(p, srcR, srcC);
       if (old !== EMPTY) next.rings[r * cols + c] = old;
+      else if (slotExists(p, srcR, srcC)) next.rings[r * cols + c] = EMPTY;
     }
   }
   return { ...next, referenceImage: p.referenceImage, stretchX: p.stretchX, stretchY: p.stretchY };
+}
+
+/** Resize the grid AND nearest-neighbor scale the existing artwork to fill the new dimensions. */
+export function scaledPattern(p: Pattern, cols: number, rows: number, rowMode = p.rowMode): Pattern {
+  const next = newPattern({ cols, rows, rowMode, ringSize: p.ringSizes[0], palette: p.palette, background: 0, relax: p.relax });
+  for (let r = 0; r < rows; r++) {
+    const srcR = Math.min(p.rows - 1, Math.floor(((r + 0.5) / rows) * p.rows));
+    const srcLen = rowLength(p, srcR);
+    const dstLen = rowLength(next, r);
+    for (let c = 0; c < dstLen; c++) {
+      const srcC = Math.min(srcLen - 1, Math.floor(((c + 0.5) / dstLen) * srcLen));
+      next.rings[r * cols + c] = p.rings[srcR * p.cols + srcC];
+    }
+  }
+  return { ...next, referenceImage: p.referenceImage, stretchX: p.stretchX, stretchY: p.stretchY };
+}
+
+/** Count how many non-background / painted rings would be trimmed by an anchored resize. */
+export function countTrimmedRings(p: Pattern, cols: number, rows: number, anchor: ResizeAnchor = "tl"): number {
+  const offC =
+    anchor === "tl" || anchor === "bl" ? 0 :
+    anchor === "tr" || anchor === "br" ? cols - p.cols :
+    Math.floor((cols - p.cols) / 2);
+  const offR =
+    anchor === "tl" || anchor === "tr" ? 0 :
+    anchor === "bl" || anchor === "br" ? rows - p.rows :
+    Math.floor((rows - p.rows) / 2);
+  let trimmed = 0;
+  for (let r = 0; r < p.rows; r++) {
+    for (let c = 0; c < rowLength(p, r); c++) {
+      const v = p.rings[r * p.cols + c];
+      if (v === EMPTY) continue;
+      const nr = r + offR, nc = c + offC;
+      if (nr < 0 || nr >= rows || nc < 0 || nc >= rowLength({ cols, rowMode: p.rowMode }, nr)) trimmed++;
+    }
+  }
+  return trimmed;
 }

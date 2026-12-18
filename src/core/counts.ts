@@ -101,6 +101,31 @@ export function rowChartText(p: Pattern): string {
     .join("\n");
 }
 
+/** Standalone fabrication text export: header, estimated dimensions, BOM with optional spare %, and row-by-row runs. */
+export function fabricationReportText(
+  p: Pattern,
+  layout: E41Layout,
+  opts: { projectName?: string; ringsPerHour?: number; sparePct?: number } = {},
+): string {
+  const s = patternStats(p, layout, opts.ringsPerHour);
+  const spare = Math.max(0, opts.sparePct ?? 0);
+  const lines: string[] = [
+    `${opts.projectName || "Untitled Maille Pattern"} — Maillemaker E4-1 Build Sheet`,
+    `Ring size: ${p.ringSizes[0]} | Grid: ${p.cols} × ${p.rows} (${p.rowMode} rows) | Total rings: ${s.total.toLocaleString()}`,
+    `Estimated finished size: ${(s.widthMm / 25.4).toFixed(1)} × ${(s.heightMm / 25.4).toFixed(1)} in (${(s.widthMm / 10).toFixed(1)} × ${(s.heightMm / 10).toFixed(1)} cm) — estimate only`,
+    `Estimated weight: ${Math.round(s.weightGrams)} g (${(s.weightGrams / 28.35).toFixed(1)} oz)${s.hours !== undefined ? ` | Est. time: ${s.hours.toFixed(1)} h` : ""}`,
+    `Weave direction: Row 1 at top, left → right`,
+    "",
+    `MATERIALS${spare > 0 ? ` (includes +${spare}% spare)` : ""}:`,
+  ];
+  for (const c of s.colors) {
+    const buy = spare > 0 ? Math.ceil(c.count * (1 + spare / 100)) : c.count;
+    lines.push(`  [${c.index + 1}] ${c.name}: ${c.count.toLocaleString()} rings${spare > 0 ? ` (buy ${buy.toLocaleString()})` : ""}`);
+  }
+  lines.push("", "ROW-BY-ROW ASSEMBLY:", rowChartText(p));
+  return lines.join("\n");
+}
+
 /** Grid size (cols × rows) whose finished sheet is closest to the given size. */
 export function gridForSize(widthMm: number, heightMm: number, p: Pick<Pattern, "rowMode" | "ringSizes">, layout: E41Layout): { cols: number; rows: number } {
   const s = findRingSize(p.ringSizes[0]);

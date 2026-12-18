@@ -42,7 +42,11 @@ function closeDrawers(): void {
 }
 
 function openDrawer(side: "left" | "right"): void {
-  if (window.innerWidth > 900) return;
+  if (window.innerWidth > 900) {
+    // On desktop & landscape iPad, topbar icons cleanly collapse/expand docked sidebars (MM-02)
+    document.body.classList.toggle(side === "left" ? "collapse-left" : "collapse-right");
+    return;
+  }
   const target = side === "left" ? leftPanel : rightPanel;
   const other = side === "left" ? rightPanel : leftPanel;
   const willOpen = !target.classList.contains("open");
