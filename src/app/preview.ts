@@ -12,9 +12,9 @@ export interface RingHit {
 }
 
 const BACKDROPS: Record<BackdropMode, string> = {
-  dark: "#100e13",
-  slate: "#2d2a33",
-  light: "#dcd8e0",
+  dark: "#000000",
+  slate: "#202020",
+  light: "#d4d4d4",
 };
 
 export class Preview {
@@ -57,7 +57,7 @@ export class Preview {
     key.position.set(-45, 65, 110);
     this.scene.add(key);
 
-    const rim = new THREE.DirectionalLight(0xdce8ff, 0.55);
+    const rim = new THREE.DirectionalLight(0xffffff, 0.55);
     rim.position.set(55, -50, 75);
     this.scene.add(rim);
 
@@ -284,7 +284,7 @@ export class Preview {
       const row = Math.floor(slot / p.cols);
       const idx = p.rings[slot], at = this.placeOfInstance[i];
       if (idx === EMPTY) {
-        color.set(this.backdrop === "light" ? "#b4aebc" : "#2b2732");
+        color.set(this.backdrop === "light" ? "#aaaaaa" : "#262626");
       } else {
         color.copy(cache[idx] ?? color.set("#f0f"));
       }

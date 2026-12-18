@@ -38,7 +38,8 @@ const imp = {
   cols: 20,
   rows: 20,
   colorMode: "extract" as "extract" | "palette",
-  colorCount: 5,
+  colorCount: 4,
+  snapToReal: true,
   knockout: "off" as "off" | "edge",
   style: "crisp" as "crisp" | "smooth" | "dither",
   extractedPalette: [] as PaletteColor[],
@@ -245,9 +246,24 @@ function initImportStudioModal(): void {
     };
   });
 
-  $<HTMLInputElement>("imp-color-count").oninput = (e) => {
-    imp.colorCount = Number((e.target as HTMLInputElement).value);
-    $("imp-color-count-val").textContent = String(imp.colorCount);
+  const setColorCount = (n: number) => {
+    imp.colorCount = Math.max(2, Math.min(10, Math.round(n)));
+    $<HTMLInputElement>("imp-color-count").value = String(imp.colorCount);
+    $("imp-color-count-val").textContent = `${imp.colorCount} colors`;
+    document.querySelectorAll<HTMLButtonElement>("#imp-color-count-btns [data-nc]").forEach((b) => {
+      b.classList.toggle("active", Number(b.dataset.nc) === imp.colorCount);
+    });
+    recomputeExtractedPalette();
+    updateImportPixelPreview();
+  };
+
+  $<HTMLInputElement>("imp-color-count").oninput = (e) => setColorCount(Number((e.target as HTMLInputElement).value));
+  document.querySelectorAll<HTMLButtonElement>("#imp-color-count-btns [data-nc]").forEach((b) => {
+    b.onclick = () => setColorCount(Number(b.dataset.nc));
+  });
+
+  $<HTMLInputElement>("imp-snap-real").onchange = (e) => {
+    imp.snapToReal = (e.target as HTMLInputElement).checked;
     recomputeExtractedPalette();
     updateImportPixelPreview();
   };
@@ -339,7 +355,7 @@ function buildImportSettings(): ImageSettings {
 function recomputeExtractedPalette(): void {
   if (!source) return;
   const box = cropBox(source.pixels, { ...DEFAULT_IMAGE_SETTINGS, crop: imp.crop });
-  imp.extractedPalette = extractPaletteFromPixels(source.pixels, imp.colorCount, box);
+  imp.extractedPalette = extractPaletteFromPixels(source.pixels, imp.colorCount, box, imp.snapToReal);
   renderImportSwatches();
 }
 
@@ -517,15 +533,16 @@ export function openImportStudio(): void {
   if (source.pixelArt.isPixelArt && source.pixelArt.suggestedCols <= 128 && source.pixelArt.suggestedRows <= 128) {
     imp.cols = source.pixelArt.suggestedCols;
     imp.rows = source.pixelArt.suggestedRows;
-    imp.colorCount = Math.max(2, Math.min(8, source.pixelArt.uniqueColors || 5));
+    imp.colorCount = Math.max(2, Math.min(8, source.pixelArt.uniqueColors || 4));
     imp.style = "crisp";
   } else {
     imp.cols = cur.cols;
     imp.rows = cur.rows;
-    imp.colorCount = 5;
+    imp.colorCount = 4;
     imp.style = "crisp";
   }
   imp.colorMode = "extract";
+  imp.snapToReal = true;
   imp.knockout = "off";
 
   // Sync form inputs
@@ -538,7 +555,11 @@ export function openImportStudio(): void {
   (document.getElementById("imp-cols") as HTMLInputElement).value = String(imp.cols);
   (document.getElementById("imp-rows") as HTMLInputElement).value = String(imp.rows);
   (document.getElementById("imp-color-count") as HTMLInputElement).value = String(imp.colorCount);
-  document.getElementById("imp-color-count-val")!.textContent = String(imp.colorCount);
+  document.getElementById("imp-color-count-val")!.textContent = `${imp.colorCount} colors`;
+  document.querySelectorAll<HTMLButtonElement>("#imp-color-count-btns [data-nc]").forEach((b) => {
+    b.classList.toggle("active", Number(b.dataset.nc) === imp.colorCount);
+  });
+  (document.getElementById("imp-snap-real") as HTMLInputElement).checked = imp.snapToReal;
   (document.getElementById("imp-knockout") as HTMLSelectElement).value = imp.knockout;
   (document.getElementById("imp-style") as HTMLSelectElement).value = imp.style;
 

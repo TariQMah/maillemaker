@@ -13,14 +13,14 @@ export type BackdropMode = "dark" | "slate" | "light";
 
 export const STARTER_PALETTE: PaletteColor[] = [
   { name: "silver", hex: "#c9ccd1" },
-  { name: "black", hex: "#1c1c20" },
-  { name: "red", hex: "#c4161c" },
-  { name: "orange", hex: "#ec6a12" },
-  { name: "yellow", hex: "#f2c418" },
-  { name: "white", hex: "#f2f2f0" },
+  { name: "black", hex: "#141416" },
+  { name: "red", hex: "#b8181e" },
+  { name: "orange", hex: "#df6214" },
+  { name: "yellow", hex: "#e8c41c" },
 ];
 
-export function resolveLayout(layouts: E41Layout[], p: Pattern): E41Layout {
+export function resolveLayout(layouts: E41Layout[], p: Pattern): E41Layout | null {
+  if (!layouts.length) return null;
   if (p.stretchX !== undefined && p.stretchY !== undefined) {
     return pickLayout2D(layouts, p.stretchX, p.stretchY);
   }
@@ -84,7 +84,9 @@ export async function ensureLayouts(sizeId: string): Promise<E41Layout[]> {
     const busy = document.getElementById("busy")!;
     busy.hidden = false;
     try {
-      state.layouts = await getLayouts(findRingSize(sizeId));
+      const solved = await getLayouts(findRingSize(sizeId));
+      if (!solved.length) throw new Error(`${sizeId} is too tight for European 4-in-1.`);
+      state.layouts = solved;
       state.layoutsFor = sizeId;
     } finally {
       busy.hidden = true;

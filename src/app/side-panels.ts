@@ -1,11 +1,11 @@
-// Zero-glitch palette editor, toolbar color popover, quick-swatch dock, materials breakdown, interactive weave guide, and draft switcher.
+// Zero-glitch palette editor, always-open numbered toolbar swatches, materials breakdown, interactive weave guide, and draft switcher.
 import { patternStats, rowChart, rowChartText } from "../core/counts.ts";
 import { fillSheet } from "../core/edit.ts";
 import { kitRings } from "../core/inventory.ts";
 import { EMPTY, type PaletteColor } from "../core/pattern.ts";
 import { findRingSize } from "../core/ring-sizes.ts";
 import type { Preview } from "./preview.ts";
-import { adoptClaude, current, discardClaude, layout, onRefresh, setPattern, setStatus, showDraft, state } from "./state.ts";
+import { adoptClaude, current, discardClaude, layout, onRefresh, setPattern, setStatus, showDraft, STARTER_PALETTE, state } from "./state.ts";
 
 const $ = (id: string) => document.getElementById(id)!;
 
@@ -15,7 +15,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEl
   return node;
 }
 
-const NEW_COLOR_CYCLE = ["#1f5fd1", "#1f9a3a", "#8a3fc2", "#e05892", "#149094", "#55595f", "#c79e54", "#8e1120"];
+const NEW_COLOR_CYCLE = ["#1c4ec4", "#1c7a32", "#6c2eb8", "#d85a8c", "#147c7e", "#50545c", "#c89b28", "#f0f0ee"];
 
 let previewRef: Preview | null = null;
 let onSelectToolCallback: ((tool: "brush" | "eraser") => void) | null = null;
@@ -67,7 +67,7 @@ function syncActiveSwatchClasses(): void {
     const idx = Number(row.dataset.colorIndex);
     row.classList.toggle("active", idx === state.color);
   });
-  document.querySelectorAll<HTMLElement>("#quick-palette .quick-swatch, #toolbar-popover-swatches .quick-swatch").forEach((btn) => {
+  document.querySelectorAll<HTMLElement>("#toolbar-swatches .tb-swatch").forEach((btn) => {
     const idx = Number(btn.dataset.colorIndex);
     btn.classList.toggle("active", idx === state.color);
   });
@@ -77,90 +77,68 @@ function renderBrush(): void {
   const c = current().palette[state.color];
   const isGap = state.color === EMPTY;
   const name = isGap ? "No ring (gap)" : c?.name || "Unnamed";
-  for (const id of ["brush-color", "toolbar-color-dot"]) {
-    const chip = document.getElementById(id);
-    if (!chip) continue;
-    chip.classList.toggle("is-gap", isGap);
-    chip.style.background = isGap ? "" : c?.hex ?? "transparent";
-    chip.title = `Painting with ${name}`;
-  }
+  const chip = $("brush-color");
+  chip.classList.toggle("is-gap", isGap);
+  chip.style.background = isGap ? "" : c?.hex ?? "transparent";
+  chip.title = `Painting with ${name}`;
   $("brush-name").textContent = name;
-  const tbName = document.getElementById("toolbar-color-name");
-  if (tbName) tbName.textContent = isGap ? "Gap" : name;
 }
 
 function paletteSignature(palette: PaletteColor[]): string {
   return palette.map((c) => `${c.name}|${c.hex}|${c.stock ?? ""}`).join(";");
 }
 
-function closeToolbarColorPopover(): void {
-  const pop = document.getElementById("toolbar-palette-popover");
-  const btn = document.getElementById("toolbar-color-btn");
-  if (pop) pop.hidden = true;
-  if (btn) btn.classList.remove("open");
-}
-
-function renderQuickPalette(): void {
+/** Persistent numbered color swatches right inside the toolbar — never vanishes when clicked! */
+function renderToolbarSwatches(): void {
   const p = current();
-  const buildSwatches = (container: HTMLElement, closePopoverOnPick: boolean) => {
-    container.replaceChildren();
-    p.palette.forEach((c, i) => {
-      const shortcut = i < 9 ? ` (${i + 1})` : "";
-      const btn = el("button", {
-        type: "button",
-        className: "quick-swatch" + (i === state.color ? " active" : ""),
-        title: `${c.name}${shortcut}`,
-      });
-      btn.dataset.colorIndex = String(i);
-      btn.style.background = c.hex;
-      btn.setAttribute("aria-label", `Select ${c.name}`);
-      btn.onclick = () => {
-        selectColor(i, true);
-        if (closePopoverOnPick) closeToolbarColorPopover();
-      };
-      container.append(btn);
-    });
+  const bar = document.getElementById("toolbar-swatches");
+  if (!bar) return;
+  bar.replaceChildren();
 
-    container.append(el("span", { className: "quick-swatch-sep" }));
-
-    const gapBtn = el("button", {
+  p.palette.forEach((c, i) => {
+    const keyNum = i < 9 ? String(i + 1) : "";
+    const btn = el("button", {
       type: "button",
-      className: "quick-swatch gap" + (state.color === EMPTY ? " active" : ""),
-      title: "No ring / Gap (E)",
+      className: "tb-swatch" + (i === state.color ? " active" : ""),
+      textContent: keyNum,
+      title: `${c.name}${keyNum ? ` (key ${keyNum})` : ""}`,
     });
-    gapBtn.dataset.colorIndex = String(EMPTY);
-    gapBtn.setAttribute("aria-label", "No ring gap eraser");
-    gapBtn.onclick = () => {
-      selectColor(EMPTY, true);
-      if (closePopoverOnPick) closeToolbarColorPopover();
-    };
-    container.append(gapBtn);
-  };
+    btn.dataset.colorIndex = String(i);
+    btn.style.background = c.hex;
+    btn.setAttribute("aria-label", `Select ${c.name}${keyNum ? `, key ${keyNum}` : ""}`);
+    btn.onclick = () => selectColor(i, true);
+    bar.append(btn);
+  });
 
-  const dock = $("quick-palette");
-  buildSwatches(dock, false);
+  const gapBtn = el("button", {
+    type: "button",
+    className: "tb-swatch gap" + (state.color === EMPTY ? " active" : ""),
+    textContent: "E",
+    title: "No ring / Gap (key E)",
+  });
+  gapBtn.dataset.colorIndex = String(EMPTY);
+  gapBtn.setAttribute("aria-label", "No ring gap eraser, key E");
+  gapBtn.onclick = () => selectColor(EMPTY, true);
+  bar.append(gapBtn);
+
   const addBtn = el("button", {
     type: "button",
-    className: "quick-swatch-add",
+    className: "tb-swatch-add",
     textContent: "+",
     title: "Edit or add colors",
   });
   addBtn.onclick = () => onOpenColorsTabCallback?.();
-  dock.append(addBtn);
-
-  const popSwatches = document.getElementById("toolbar-popover-swatches");
-  if (popSwatches) buildSwatches(popSwatches, true);
+  bar.append(addBtn);
 }
 
 function renderPalette(force = false): void {
   const p = current();
   const sig = paletteSignature(p.palette);
-  renderQuickPalette();
+  renderToolbarSwatches();
 
   const box = $("palette");
   const activeEl = document.activeElement;
   const editingInput = activeEl instanceof HTMLInputElement && box.contains(activeEl);
-  // Only skip DOM rebuild if palette structure didn't change (prevents delete button from being blocked!)
   if (!force && sig === lastPaletteSig && box.children.length > 0) {
     syncActiveSwatchClasses();
     return;
@@ -177,10 +155,12 @@ function renderPalette(force = false): void {
   p.palette.forEach((c, i) => {
     const row = el("div", { className: "swatch-row" + (i === state.color ? " active" : "") });
     row.dataset.colorIndex = String(i);
+    const keyNum = i < 9 ? String(i + 1) : "•";
 
     const selectBtn = el("button", {
       type: "button",
       className: "swatch-select-btn",
+      textContent: keyNum,
       title: `Paint with ${c.name}${i < 9 ? ` (key ${i + 1})` : ""}`,
     });
     selectBtn.style.background = c.hex;
@@ -219,13 +199,9 @@ function renderPalette(force = false): void {
     colorInput.oninput = () => {
       const hex = colorInput.value;
       selectBtn.style.background = hex;
-      document.querySelectorAll<HTMLElement>(`#quick-palette .quick-swatch[data-color-index="${i}"], #toolbar-popover-swatches .quick-swatch[data-color-index="${i}"]`)
-        .forEach((q) => (q.style.background = hex));
-      if (state.color === i) {
-        $("brush-color").style.background = hex;
-        const tbDot = document.getElementById("toolbar-color-dot");
-        if (tbDot) tbDot.style.background = hex;
-      }
+      const tbBtn = document.querySelector<HTMLElement>(`#toolbar-swatches .tb-swatch[data-color-index="${i}"]`);
+      if (tbBtn) tbBtn.style.background = hex;
+      if (state.color === i) $("brush-color").style.background = hex;
       if (previewRef && layout()) {
         const live = { ...current(), palette: current().palette.map((x, j) => (j === i ? { ...x, hex } : x)) };
         previewRef.setPattern(live, layout()!, findRingSize(live.ringSizes[0]));
@@ -265,7 +241,7 @@ function renderPalette(force = false): void {
     title: "Paint with this (or press E) to remove rings for cut-outs and shaped edges",
   });
   gap.dataset.colorIndex = String(EMPTY);
-  gap.append(el("span", { className: "gap-chip" }), el("span", { textContent: "No ring (cut-out gap)" }));
+  gap.append(el("span", { className: "gap-chip", textContent: "E" }), el("span", { textContent: "No ring (cut-out gap)" }));
   gap.onclick = () => selectColor(EMPTY, true);
   box.append(gap);
 }
@@ -389,29 +365,6 @@ function renderKitStock(): void {
 export function initSidePanels(): void {
   renderKitStock();
 
-  const tbColorBtn = document.getElementById("toolbar-color-btn");
-  const tbPop = document.getElementById("toolbar-palette-popover");
-  if (tbColorBtn && tbPop) {
-    tbColorBtn.onclick = (e) => {
-      e.stopPropagation();
-      const willOpen = Boolean(tbPop.hidden);
-      tbPop.hidden = !willOpen;
-      tbColorBtn.classList.toggle("open", willOpen);
-    };
-    document.addEventListener("pointerdown", (e) => {
-      if (!tbPop.hidden && !tbPop.contains(e.target as Node) && !tbColorBtn.contains(e.target as Node)) {
-        closeToolbarColorPopover();
-      }
-    });
-  }
-  const manageBtn = document.getElementById("toolbar-popover-manage");
-  if (manageBtn) {
-    manageBtn.onclick = () => {
-      closeToolbarColorPopover();
-      onOpenColorsTabCallback?.();
-    };
-  }
-
   $("btn-add-color").onclick = () => {
     const p = current();
     const hex = NEW_COLOR_CYCLE[p.palette.length % NEW_COLOR_CYCLE.length];
@@ -419,6 +372,17 @@ export function initSidePanels(): void {
     lastPaletteSig = "";
     lastPaletteLen = 0;
     setPattern({ ...p, palette: [...p.palette, { name: `color ${p.palette.length + 1}`, hex }] });
+  };
+
+  $("btn-reset-palette").onclick = () => {
+    const p = current();
+    const starter = STARTER_PALETTE.map((c) => ({ ...c }));
+    const rings = p.rings.map((r) => (r === EMPTY ? EMPTY : r < starter.length ? r : 0));
+    state.color = 1;
+    lastPaletteSig = "";
+    lastPaletteLen = 0;
+    setPattern({ ...p, palette: starter, rings });
+    setStatus("Reset palette to starter colors");
   };
 
   $("btn-fill-sheet").onclick = () => {

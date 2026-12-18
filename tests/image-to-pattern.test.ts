@@ -5,10 +5,12 @@ import {
   extractPaletteFromPixels,
   fitPlacement,
   imageToPattern,
+  JUMP_RING_COLORS,
   recommendGridSizes,
   type Pixels,
 } from "../src/core/image-to-pattern.ts";
 import { pickLayout2D, validE41Layouts } from "../src/core/e41-solver.ts";
+import { RING_SIZES, ringSizeId } from "../src/core/ring-sizes.ts";
 import { brushDisk, fillSheet } from "../src/core/edit.ts";
 import { EMPTY, newPattern, resized, rowLength, getRing } from "../src/core/pattern.ts";
 
@@ -176,10 +178,25 @@ describe("imageToPattern", () => {
     expect(getRing(p, 10, 10)).toBe(RED);
   });
 
-  it("extractPaletteFromPixels extracts exact distinct colors from pixel art", () => {
-    const img = image(20, 20, (x) => (x < 10 ? [20, 20, 24, 255] : x < 16 ? [200, 24, 30, 255] : [245, 200, 20, 255]));
-    const pal = extractPaletteFromPixels(img, 6);
-    expect(pal.length).toBe(3);
+  it("extractPaletteFromPixels snaps to real jump-ring colors and respects N-color limit", () => {
+    const img = image(20, 20, (x) =>
+      x < 8 ? [24, 22, 28, 255] : x < 14 ? [190, 28, 36, 255] : x < 17 ? [175, 22, 30, 255] : [235, 195, 28, 255],
+    );
+    const pal = extractPaletteFromPixels(img, 3, undefined, true);
+    expect(pal.length).toBeLessThanOrEqual(3);
+    const realHexes = new Set(JUMP_RING_COLORS.map((c) => c.hex));
+    for (const c of pal) expect(realHexes.has(c.hex)).toBe(true);
+  });
+
+  it("every ring size in RING_SIZES has workable E4-1 layouts", () => {
+    for (const s of RING_SIZES) {
+      const ar = s.idMm / s.wireMm;
+      expect(ar, ringSizeId(s)).toBeGreaterThanOrEqual(3.15);
+      expect(ar, ringSizeId(s)).toBeLessThanOrEqual(6.8);
+    }
+    // Spot-check the tightest entry in RING_SIZES with the full geometric solver
+    const tightest = [...RING_SIZES].sort((a, b) => a.idMm / a.wireMm - b.idMm / b.wireMm)[0];
+    expect(validE41Layouts(tightest.idMm, tightest.wireMm).length).toBeGreaterThan(0);
   });
 
   it("brushDisk and fillSheet work cleanly on E4-1 grid", () => {

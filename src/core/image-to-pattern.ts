@@ -213,36 +213,39 @@ export function detectPixelArt(img: Pixels): PixelArtInfo {
   return { isPixelArt: false, suggestedCols: w, suggestedRows: h, blockSize: 1, uniqueColors };
 }
 
-const NAMED_SWATCHES: { name: string; hex: string }[] = [
+/** Realistic anodized aluminum & bare metal jump-ring colors widely stocked by chainmaille suppliers. */
+export const JUMP_RING_COLORS: { name: string; hex: string }[] = [
   { name: "silver", hex: "#c9ccd1" },
-  { name: "white", hex: "#f4f4f2" },
-  { name: "black", hex: "#1a1a1e" },
-  { name: "gunmetal", hex: "#55595f" },
-  { name: "red", hex: "#c4161c" },
-  { name: "crimson", hex: "#8e1120" },
-  { name: "pink", hex: "#e66ca5" },
-  { name: "orange", hex: "#ec6a12" },
-  { name: "copper", hex: "#b86b3d" },
-  { name: "gold", hex: "#d9a72a" },
-  { name: "yellow", hex: "#f2c418" },
-  { name: "lime", hex: "#76c424" },
-  { name: "green", hex: "#1f9a3a" },
-  { name: "teal", hex: "#159a9c" },
-  { name: "sky", hex: "#4ba3e3" },
-  { name: "blue", hex: "#1f5fd1" },
-  { name: "navy", hex: "#1b2e6e" },
-  { name: "indigo", hex: "#3a2f9e" },
-  { name: "violet", hex: "#8a3fc2" },
-  { name: "brown", hex: "#6e4226" },
-  { name: "tan", hex: "#c7a27c" },
+  { name: "black", hex: "#141416" },
+  { name: "gunmetal", hex: "#50545c" },
+  { name: "white", hex: "#f0f0ee" },
+  { name: "red", hex: "#b8181e" },
+  { name: "burgundy", hex: "#6b151e" },
+  { name: "orange", hex: "#df6214" },
+  { name: "copper", hex: "#9e542a" },
+  { name: "bronze", hex: "#7d5630" },
+  { name: "gold", hex: "#c89b28" },
+  { name: "yellow", hex: "#e8c41c" },
+  { name: "champagne", hex: "#c9b998" },
+  { name: "lime", hex: "#78b828" },
+  { name: "green", hex: "#1c7a32" },
+  { name: "teal", hex: "#147c7e" },
+  { name: "sky blue", hex: "#4a9ed8" },
+  { name: "blue", hex: "#1c4ec4" },
+  { name: "navy", hex: "#1a2868" },
+  { name: "purple", hex: "#6c2eb8" },
+  { name: "lavender", hex: "#a67cd8" },
+  { name: "pink", hex: "#d85a8c" },
+  { name: "rose", hex: "#b83668" },
+  { name: "brown", hex: "#54341e" },
 ];
 
-const NAMED_LAB = NAMED_SWATCHES.map((s) => ({ ...s, lab: rgbToLab(hexToRgb(s.hex)) }));
+const JUMP_RING_LAB = JUMP_RING_COLORS.map((s) => ({ ...s, lab: rgbToLab(hexToRgb(s.hex)) }));
 
 function guessColorName(rgb: RGB, usedNames: Set<string>): string {
   const lab = rgbToLab(rgb);
-  let best = NAMED_LAB[0].name, bestD = Infinity;
-  for (const s of NAMED_LAB) {
+  let best = JUMP_RING_LAB[0].name, bestD = Infinity;
+  for (const s of JUMP_RING_LAB) {
     const d = labDist2(lab, s.lab);
     if (d < bestD) { bestD = d; best = s.name; }
   }
@@ -254,8 +257,17 @@ function guessColorName(rgb: RGB, usedNames: Set<string>): string {
   return rgbToHex(rgb);
 }
 
-/** Extract dominant distinct colors from an image as a ready-to-use PaletteColor array (most frequent first). */
-export function extractPaletteFromPixels(img: Pixels, maxColors = 8, crop?: CropBox): PaletteColor[] {
+/**
+ * Extract up to `maxColors` well-separated main colors from an image.
+ * Combines similar shades aggressively in OKLab and, when `snapToRingColors` is true,
+ * snaps each extracted color to the nearest real anodized/metal jump-ring color (deduplicated).
+ */
+export function extractPaletteFromPixels(
+  img: Pixels,
+  maxColors = 5,
+  crop?: CropBox,
+  snapToRingColors = true,
+): PaletteColor[] {
   const box = crop ?? { x0: 0, y0: 0, w: img.width, h: img.height };
   const step = Math.max(1, Math.floor(Math.max(box.w, box.h) / 160));
   const buckets = new Map<number, { count: number; r: number; g: number; b: number }>();
@@ -272,7 +284,39 @@ export function extractPaletteFromPixels(img: Pixels, maxColors = 8, crop?: Crop
   }
   if (!buckets.size) return [{ name: "silver", hex: "#c9ccd1" }];
 
-  // Sort buckets by frequency and merge very close colors in OKLab
+  // When snapping to real jump-ring colors, vote directly into the real ring catalog so like shades merge cleanly!
+  if (snapToRingColors) {
+    const ringVotes = new Map<number, number>();
+    const ringLabList = JUMP_RING_LAB.map((c) => c.lab);
+    for (const e of buckets.values()) {
+      const rgb: RGB = [e.r / e.count, e.g / e.count, e.b / e.count];
+      const idx = nearest(rgbToLab(rgb), ringLabList);
+      ringVotes.set(idx, (ringVotes.get(idx) ?? 0) + e.count);
+    }
+    const ranked = [...ringVotes.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([idx, count]) => ({ ...JUMP_RING_LAB[idx], count }));
+
+    // Merge close jump-ring neighbors when user asks for fewer colors (e.g. red + burgundy -> red)
+    const chosen: typeof ranked = [];
+    const minSep = maxColors <= 3 ? 0.14 : maxColors <= 5 ? 0.105 : 0.075;
+    for (const cand of ranked) {
+      if (chosen.length >= maxColors) break;
+      const tooClose = chosen.some((c) => Math.sqrt(labDist2(c.lab, cand.lab)) < minSep);
+      if (!tooClose) chosen.push(cand);
+    }
+    // If aggressive separation left room and more distinct votes exist, fill remaining slots with farthest colors
+    if (chosen.length < maxColors) {
+      for (const cand of ranked) {
+        if (chosen.length >= maxColors) break;
+        if (chosen.some((c) => c.name === cand.name)) continue;
+        chosen.push(cand);
+      }
+    }
+    return chosen.map((c) => ({ name: c.name, hex: c.hex }));
+  }
+
+  // Exact image color mode: aggressively merge similar shades in OKLab (0.095 threshold), then k-means++
   const sorted = [...buckets.values()]
     .map((e) => {
       const rgb: RGB = [e.r / e.count, e.g / e.count, e.b / e.count];
@@ -281,7 +325,7 @@ export function extractPaletteFromPixels(img: Pixels, maxColors = 8, crop?: Crop
     .sort((a, b) => b.count - a.count);
 
   const clusters: { count: number; rgb: RGB; lab: Lab }[] = [];
-  const mergeThreshold = 0.045 ** 2;
+  const mergeThreshold = 0.095 ** 2;
   for (const item of sorted) {
     let merged = false;
     for (const c of clusters) {
@@ -301,12 +345,11 @@ export function extractPaletteFromPixels(img: Pixels, maxColors = 8, crop?: Crop
     if (!merged) clusters.push({ ...item });
   }
 
-  // If more clusters than maxColors, run weighted k-means++ in OKLab so we get the true main colors
   const picked: typeof clusters = [];
   if (clusters.length <= maxColors) {
     picked.push(...clusters);
   } else {
-    picked.push(clusters[0]); // dominant color (usually background)
+    picked.push(clusters[0]);
     const remaining = clusters.slice(1);
     while (picked.length < maxColors && remaining.length) {
       let bestIdx = 0, bestScore = -1;
@@ -318,7 +361,6 @@ export function extractPaletteFromPixels(img: Pixels, maxColors = 8, crop?: Crop
       }
       picked.push(remaining.splice(bestIdx, 1)[0]);
     }
-    // 4 iterations of weighted k-means refinement in OKLab
     let centroids: Lab[] = picked.map((p) => [...p.lab] as Lab);
     for (let iter = 0; iter < 4; iter++) {
       const sums = centroids.map(() => ({ w: 0, r: 0, g: 0, b: 0 }));

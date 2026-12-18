@@ -1,7 +1,7 @@
 import { initInlayPanel } from "./inlay-panel.ts";
 import { findRingSize } from "../core/ring-sizes.ts";
 import { connectBridge } from "./bridge.ts";
-import { initAutosave, initFiles, initTutorial, restoreAutosave, saveProjectFile } from "./files.ts";
+import { initAutosave, initFiles, initSpotlightTour, restoreAutosave, saveProjectFile } from "./files.ts";
 import { initImagePanel, registerImagePanelHooks } from "./image-panel.ts";
 import { Preview } from "./preview.ts";
 import { initSheetPanel } from "./sheet-panel.ts";
@@ -99,9 +99,23 @@ initSheetPanel();
 initSidePanels();
 initFiles(preview, closeDrawers);
 initViewportInput(preview, saveProjectFile);
-if (!(await restoreAutosave())) await refresh();
+const hadAutosave = await restoreAutosave();
+if (!hadAutosave) await refresh();
 initAutosave();
-initTutorial();
+initSpotlightTour({
+  hadAutosave,
+  onFocusTab: (side, tab) => {
+    switchTab(side, tab);
+    if (window.innerWidth <= 1180) {
+      const target = side === "left" ? leftPanel : rightPanel;
+      const other = side === "left" ? rightPanel : leftPanel;
+      other.classList.remove("open");
+      target.classList.add("open");
+      backdrop.hidden = false;
+    }
+  },
+  onCloseDrawers: closeDrawers,
+});
 if (import.meta.env.DEV) connectBridge(preview);
 
 export { preview };

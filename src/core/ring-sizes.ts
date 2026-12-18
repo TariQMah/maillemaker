@@ -17,6 +17,13 @@ export function aspectRatio(s: RingSize): number {
   return s.idMm / s.wireMm;
 }
 
+export function e41FitLabel(s: RingSize): "tight" | "ideal" | "loose" {
+  const ar = aspectRatio(s);
+  if (ar < 3.55) return "tight";
+  if (ar <= 5.05) return "ideal";
+  return "loose";
+}
+
 export function findRingSize(id: string): RingSize {
   const s = RING_SIZES.find((r) => ringSizeId(r) === id);
   if (!s) throw new Error(`unknown ring size "${id}"`);

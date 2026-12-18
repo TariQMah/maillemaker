@@ -82,7 +82,7 @@ export function e41Valid(idMm: number, wdMm: number, layout: E41Layout, clearanc
   for (let i = 0; i < rings.length; i++) {
     for (let j = i + 1; j < rings.length; j++) {
       const a = rings[i], b = rings[j];
-      if (dist(a.center, b.center) > 2 * bigR + wdMm) continue;
+      if (dist(a.center, b.center) > 2 * bigR + clearance) continue;
       if (tooClose(a.pts, b.pts, clearance)) return false;
       const shouldLink = Math.abs(a.row - b.row) === 1 && Math.abs(a.center[0] - b.center[0]) < layout.sx * 0.75;
       if (isLinked(a.pts, b.center, b.normal, bigR) !== shouldLink) return false;

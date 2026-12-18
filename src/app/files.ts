@@ -1,5 +1,5 @@
-import { aspectRatio, findRingSize, RING_SIZES, ringSizeId } from "../core/ring-sizes.ts";
-// New / open / save project files, modals, welcome tutorial, and exports (preview PNG, printable chart, row list).
+import { aspectRatio, e41FitLabel, findRingSize, RING_SIZES, ringSizeId } from "../core/ring-sizes.ts";
+// New / open / save project files, interactive spotlight walkthrough tour, and exports.
 import { patternStats, rowChartText } from "../core/counts.ts";
 import { kitRings } from "../core/inventory.ts";
 import { newPattern } from "../core/pattern.ts";
@@ -48,7 +48,7 @@ export async function loadProject(json: string): Promise<void> {
 }
 
 const AUTOSAVE_KEY = "maillemaker:autosave:v1";
-const TUTORIAL_KEY = "maillemaker:tutorial:seen:v1";
+const TUTORIAL_KEY = "maillemaker:tour:seen:v2";
 let autosaveTimer = 0;
 
 /** Save the user's design to this browser after every change, so a reload never loses work. */
@@ -76,7 +76,7 @@ export async function restoreAutosave(): Promise<boolean> {
   if (!saved) return false;
   try {
     await loadProject(saved);
-    setStatus("Restored last session");
+    setStatus("Restored saved project");
     return true;
   } catch {
     return false;
@@ -88,61 +88,177 @@ export function saveProjectFile(): void {
   setStatus("Saved project file");
 }
 
-export function initTutorial(): void {
-  const dlg = document.getElementById("modal-tutorial") as HTMLDialogElement | null;
-  if (!dlg) return;
-  const steps = [...dlg.querySelectorAll<HTMLElement>(".tut-step")];
-  const dots = [...dlg.querySelectorAll<HTMLElement>(".tut-dot")];
-  const prevBtn = document.getElementById("tut-prev") as HTMLButtonElement;
-  const nextBtn = document.getElementById("tut-next") as HTMLButtonElement;
-  let step = 0;
+let openNewModalFn: (() => void) | null = null;
+export function openNewPatternDialog(): void {
+  openNewModalFn?.();
+}
+
+interface TourStep {
+  selector: string;
+  title: string;
+  body: string;
+  beforeShow?: () => void;
+}
+
+/** Interactive spotlight walkthrough pointing at every real part of the interface. */
+export function initSpotlightTour(opts: {
+  hadAutosave: boolean;
+  onFocusTab: (side: "left" | "right", tab: string) => void;
+  onCloseDrawers: () => void;
+}): void {
+  const layer = document.getElementById("tour-layer")!;
+  const spot = document.getElementById("tour-spotlight")!;
+  const card = document.getElementById("tour-card")!;
+  const tag = document.getElementById("tour-step-tag")!;
+  const titleEl = document.getElementById("tour-title")!;
+  const bodyEl = document.getElementById("tour-body")!;
+  const prevBtn = document.getElementById("tour-prev") as HTMLButtonElement;
+  const nextBtn = document.getElementById("tour-next") as HTMLButtonElement;
+  const skipBtn = document.getElementById("tour-skip-top") as HTMLButtonElement;
+
+  const steps: TourStep[] = [
+    {
+      selector: "#file-actions",
+      title: "New, Open & Save",
+      body: "Start a fresh sheet with any verified E4-1 ring size and grid size, open a saved .json design, or save your progress anytime.",
+      beforeShow: () => opts.onCloseDrawers(),
+    },
+    {
+      selector: "#toolbar",
+      title: "Tools & Numbered Colors",
+      body: "Pick colors with 1 tap or keys 1–9 (they stay open here). Use Brush to paint, Gap (E) for cut-outs, Fill for a connected area, Replace to swap a color across the whole sheet, and Hand to slide the view.",
+      beforeShow: () => opts.onCloseDrawers(),
+    },
+    {
+      selector: "#panel-left",
+      title: "Colors, Image Studio & Sheet",
+      body: "Edit your palette in Colors, drop any picture in Image to visually crop & convert it into N real jump-ring colors, or change ring size and Horizontal/Vertical drape in Sheet.",
+      beforeShow: () => opts.onFocusTab("left", "image"),
+    },
+    {
+      selector: "#panel-right",
+      title: "Materials & Interactive Weave Guide",
+      body: "See live ring counts, finished inches, and weight in Materials. Switch to Weave Guide to tap any row and highlight it on the 3D metal as you weave.",
+      beforeShow: () => opts.onFocusTab("right", "materials"),
+    },
+    {
+      selector: "#btn-open-export",
+      title: "Export & iPad Ready",
+      body: "Export transparent 3D PNGs, printable numbered build charts, or row lists. On iPad: pinch to zoom or resize images, 2-finger tap to Undo, 3-finger tap to Redo.",
+      beforeShow: () => {
+        opts.onCloseDrawers();
+        opts.onFocusTab("left", "colors");
+      },
+    },
+  ];
+
+  let idx = 0;
+  let promptNewAfter = false;
+
+  const positionSpotlight = () => {
+    if (layer.hidden) return;
+    const step = steps[idx];
+    const target = document.querySelector<HTMLElement>(step.selector);
+    const rect = target?.getBoundingClientRect();
+    const pad = 6;
+    const vw = window.innerWidth, vh = window.innerHeight;
+
+    if (rect && rect.width > 0 && rect.height > 0) {
+      const left = Math.max(4, rect.left - pad);
+      const top = Math.max(4, rect.top - pad);
+      const width = Math.min(vw - left - 4, rect.width + pad * 2);
+      const height = Math.min(vh - top - 4, rect.height + pad * 2);
+      spot.style.left = `${left}px`;
+      spot.style.top = `${top}px`;
+      spot.style.width = `${width}px`;
+      spot.style.height = `${height}px`;
+
+      // Smart card positioning so it never clips off-screen or covers the highlighted element
+      const cardW = Math.min(350, vw - 24);
+      const cardH = card.offsetHeight || 190;
+      let cx = left;
+      let cy = top + height + 12;
+      if (cy + cardH > vh - 12) {
+        cy = top - cardH - 12;
+      }
+      if (cy < 12) {
+        // Place beside the target if tall (e.g. sidebars)
+        cy = Math.min(vh - cardH - 12, Math.max(58, top + 20));
+        cx = left + width + 12 + cardW <= vw ? left + width + 12 : Math.max(12, left - cardW - 12);
+      }
+      cx = Math.min(vw - cardW - 12, Math.max(12, cx));
+      card.style.left = `${cx}px`;
+      card.style.top = `${cy}px`;
+    } else {
+      spot.style.left = `${vw / 2 - 20}px`;
+      spot.style.top = `${vh / 2 - 20}px`;
+      spot.style.width = "40px";
+      spot.style.height = "40px";
+      card.style.left = `${Math.max(12, (vw - 340) / 2)}px`;
+      card.style.top = `${Math.max(60, (vh - 200) / 2)}px`;
+    }
+  };
 
   const renderStep = () => {
-    steps.forEach((el, i) => el.classList.toggle("active", i === step));
-    dots.forEach((el, i) => el.classList.toggle("active", i === step));
-    prevBtn.hidden = step === 0;
-    nextBtn.textContent = step === steps.length - 1 ? "Start designing" : "Next";
+    const step = steps[idx];
+    step.beforeShow?.();
+    tag.textContent = `Step ${idx + 1} of ${steps.length}`;
+    titleEl.textContent = step.title;
+    bodyEl.textContent = step.body;
+    prevBtn.hidden = idx === 0;
+    nextBtn.textContent = idx === steps.length - 1 ? "Finish" : "Next";
+    // Let drawers settle a frame before measuring bounding rect
+    requestAnimationFrame(() => requestAnimationFrame(positionSpotlight));
   };
 
-  const finish = () => {
+  const closeTour = () => {
+    layer.hidden = true;
+    opts.onCloseDrawers();
+    opts.onFocusTab("left", "colors");
     try { localStorage.setItem(TUTORIAL_KEY, "1"); } catch {}
-    dlg.close();
+    if (promptNewAfter) {
+      promptNewAfter = false;
+      openNewPatternDialog();
+    }
   };
 
-  const open = () => {
-    step = 0;
+  const startTour = (openNewWhenDone: boolean) => {
+    idx = 0;
+    promptNewAfter = openNewWhenDone;
+    layer.hidden = false;
     renderStep();
-    if (!dlg.open) dlg.showModal();
   };
 
-  prevBtn.onclick = () => { step = Math.max(0, step - 1); renderStep(); };
+  prevBtn.onclick = () => { idx = Math.max(0, idx - 1); renderStep(); };
   nextBtn.onclick = () => {
-    if (step >= steps.length - 1) finish();
-    else { step++; renderStep(); }
+    if (idx >= steps.length - 1) closeTour();
+    else { idx++; renderStep(); }
   };
-  document.getElementById("tut-skip")!.onclick = finish;
-  document.getElementById("tut-skip-top")!.onclick = finish;
+  skipBtn.onclick = closeTour;
+  window.addEventListener("resize", positionSpotlight);
 
   const replayBtn = document.getElementById("btn-replay-tutorial");
   if (replayBtn) {
     replayBtn.onclick = () => {
       (document.getElementById("modal-help") as HTMLDialogElement).close();
-      open();
+      startTour(false);
     };
   }
 
   let seen = false;
   try { seen = localStorage.getItem(TUTORIAL_KEY) === "1"; } catch {}
   if (!seen) {
-    // Open cleanly after first paint so the canvas is visible behind it
-    window.setTimeout(open, 350);
+    // First-time visit: show interactive tour, then prompt New Pattern if no autosaved project
+    window.setTimeout(() => startTour(!opts.hadAutosave), 320);
+  } else if (!opts.hadAutosave) {
+    // Returning visitor with no saved project: prompt New Pattern setup cleanly
+    window.setTimeout(() => openNewPatternDialog(), 250);
   }
 }
 
 export function initFiles(preview: Preview, onCloseDrawers?: () => void): void {
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-  // Dialog close helpers
   document.querySelectorAll<HTMLDialogElement>("dialog.studio-dialog").forEach((dlg) => {
     dlg.addEventListener("click", (e) => {
       if (e.target === dlg) dlg.close();
@@ -152,7 +268,7 @@ export function initFiles(preview: Preview, onCloseDrawers?: () => void): void {
     });
   });
 
-  // New Pattern Dialog — includes Ring Size dropdown & Base Color (Silver default)
+  // New Pattern Dialog — includes verified E4-1 Ring Sizes & Base Color (Silver default)
   const modalNew = $<HTMLDialogElement>("modal-new");
   const newCols = $<HTMLInputElement>("new-cols");
   const newRows = $<HTMLInputElement>("new-rows");
@@ -162,31 +278,30 @@ export function initFiles(preview: Preview, onCloseDrawers?: () => void): void {
   for (const s of RING_SIZES) {
     const o = document.createElement("option");
     o.value = ringSizeId(s);
-    o.textContent = `${ringSizeId(s)} (AR ${aspectRatio(s).toFixed(1)})${kitRings[o.value] !== undefined ? " · kit" : ""}`;
+    o.textContent = `${ringSizeId(s)} (AR ${aspectRatio(s).toFixed(1)} · ${e41FitLabel(s)})${kitRings[o.value] !== undefined ? " · kit" : ""}`;
     newRingSize.append(o);
   }
 
-  const populateBaseColors = () => {
-    newBaseColor.replaceChildren();
-    STARTER_PALETTE.forEach((c, i) => {
-      const o = document.createElement("option");
-      o.value = String(i);
-      o.textContent = c.name.charAt(0).toUpperCase() + c.name.slice(1) + (i === 0 ? " (default)" : "");
-      newBaseColor.append(o);
-    });
-    newBaseColor.value = "0"; // silver default
-  };
-  populateBaseColors();
+  newBaseColor.replaceChildren();
+  STARTER_PALETTE.forEach((c, i) => {
+    const o = document.createElement("option");
+    o.value = String(i);
+    o.textContent = c.name.charAt(0).toUpperCase() + c.name.slice(1) + (i === 0 ? " (default)" : "");
+    newBaseColor.append(o);
+  });
+  newBaseColor.value = "0";
 
-  $("btn-new").onclick = () => {
+  const openNew = () => {
     onCloseDrawers?.();
     const p = current("mine");
     newCols.value = String(p.cols);
     newRows.value = String(p.rows);
-    newRingSize.value = p.ringSizes[0] || '16 SWG 1/4"';
+    newRingSize.value = RING_SIZES.some((r) => ringSizeId(r) === p.ringSizes[0]) ? p.ringSizes[0] : '16 SWG 1/4"';
     newBaseColor.value = "0";
-    modalNew.showModal();
+    if (!modalNew.open) modalNew.showModal();
   };
+  openNewModalFn = openNew;
+  $("btn-new").onclick = openNew;
 
   modalNew.querySelectorAll<HTMLButtonElement>("[data-tpl-cols]").forEach((btn) => {
     btn.onclick = () => {
@@ -203,7 +318,6 @@ export function initFiles(preview: Preview, onCloseDrawers?: () => void): void {
     const background = Number(newBaseColor.value) || 0;
     imageHooks.clear();
     const p = current("mine");
-    // Ensure brush color contrasts with chosen base color (black on silver, silver on black)
     state.color = background === 0 ? 1 : 0;
     await resetDocs(
       newPattern({
@@ -220,12 +334,9 @@ export function initFiles(preview: Preview, onCloseDrawers?: () => void): void {
     setStatus(`Created ${cols}×${rows} ${ringSize} sheet`);
   };
 
-  // Save & Open
+  // Save & Open (always visible in topbar!)
   $("btn-save").onclick = saveProjectFile;
   $("btn-open").onclick = () => $("file-open").click();
-  $("btn-new-mobile").onclick = () => $("btn-new").click();
-  $("btn-open-mobile").onclick = () => { onCloseDrawers?.(); $("file-open").click(); };
-  $("btn-save-mobile").onclick = () => { onCloseDrawers?.(); saveProjectFile(); };
 
   $<HTMLInputElement>("file-open").onchange = async (e) => {
     const input = e.target as HTMLInputElement;

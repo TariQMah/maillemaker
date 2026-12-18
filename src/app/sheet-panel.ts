@@ -3,7 +3,7 @@ import { changeRingSize, kitRings } from "../core/inventory.ts";
 import { gridForSize, patternStats } from "../core/counts.ts";
 import { layoutStretch2D } from "../core/e41-solver.ts";
 import { resized, type RowMode } from "../core/pattern.ts";
-import { aspectRatio, findRingSize, RING_SIZES, ringSizeId } from "../core/ring-sizes.ts";
+import { aspectRatio, e41FitLabel, findRingSize, RING_SIZES, ringSizeId } from "../core/ring-sizes.ts";
 import { current, ensureLayouts, layout, onRefresh, resolveLayout, setPattern, setStatus, state } from "./state.ts";
 
 const MM_PER = { in: 25.4, cm: 10, rings: 1 };
@@ -20,7 +20,7 @@ function render(): void {
 
   const info = $("ring-info");
   info.replaceChildren();
-  for (const txt of [`Wire ${s.wireMm} mm`, `ID ${s.idMm} mm`, `AR ${aspectRatio(s).toFixed(1)}`]) {
+  for (const txt of [`Wire ${s.wireMm} mm`, `ID ${s.idMm} mm`, `AR ${aspectRatio(s).toFixed(1)} · ${e41FitLabel(s)}`]) {
     const chip = document.createElement("span");
     chip.className = "spec-chip";
     chip.textContent = txt;
@@ -81,6 +81,7 @@ async function apply(change: {
   if (change.rowMode) p = resized(p, p.cols, p.rows, 0, change.rowMode);
   const layouts = await ensureLayouts(p.ringSizes[0]);
   const l = resolveLayout(layouts, p);
+  if (!l) return;
 
   if (change.w !== undefined && change.h !== undefined) {
     if (sizeMode === "rings" || change.forceRings) {
@@ -108,7 +109,7 @@ export function initSheetPanel(): void {
   for (const s of RING_SIZES) {
     const o = document.createElement("option");
     o.value = ringSizeId(s);
-    o.textContent = `${ringSizeId(s)} (AR ${aspectRatio(s).toFixed(1)})${kitRings[o.value] !== undefined ? " · kit" : ""}`;
+    o.textContent = `${ringSizeId(s)} (AR ${aspectRatio(s).toFixed(1)} · ${e41FitLabel(s)})${kitRings[o.value] !== undefined ? " · kit" : ""}`;
     sel.append(o);
   }
   sel.onchange = () => apply({ ringSize: sel.value });
