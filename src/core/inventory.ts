@@ -6,7 +6,9 @@ export const kitRings: Record<string, number> = kit.rings;
 export function inventoryFor(size: string, color: PaletteColor) {
   if (color.stock !== undefined) return { count: color.stock, estimated: false };
   const bareSilver = ["silver", "bright aluminum"].includes(color.name.trim().toLowerCase());
-  if (!color.material && bareSilver && kitRings[size] !== undefined) {
+  const isBareMetal = !color.metal || color.metal === "bright-aluminum";
+  const isBareCatalog = !color.catalogColor || color.catalogColor === "Bright Aluminum";
+  if (!color.material && bareSilver && isBareMetal && isBareCatalog && kitRings[size] !== undefined) {
     return { count: kitRings[size], estimated: true };
   }
   return undefined;

@@ -1,9 +1,20 @@
-// Zero-glitch palette editor, numbered toolbar swatches, materials + topology checker, Focused Build Mode bar, and draft switcher.
+// Zero-glitch palette editor, Known Ring Colors browser, numbered toolbar swatches, materials + topology checker, Shopping List & Cost Breakdown, Focused Build Mode bar, and draft switcher.
+import {
+  buildShoppingPlan,
+  formatMoney,
+  getSupplier,
+  inferColorMetal,
+  knownColorsFor,
+  offersForColor,
+  SUPPLIER_CATALOG,
+  type ShoppingPlan,
+} from "../core/catalog.ts";
 import { patternStats, rowChart, rowChartText } from "../core/counts.ts";
 import { analyzeTopology, fillSheet } from "../core/edit.ts";
 import { kitRings } from "../core/inventory.ts";
+import { getMetal, isPreciousMetal, METALS, type MetalId } from "../core/metals.ts";
 import { EMPTY, type PaletteColor } from "../core/pattern.ts";
-import { findRingSize } from "../core/ring-sizes.ts";
+import { findRingSize, RING_SIZES, ringSizeId } from "../core/ring-sizes.ts";
 import type { Preview } from "./preview.ts";
 import { adoptClaude, current, discardClaude, layout, notifyMetaChange, onRefresh, setPattern, setStatus, showDraft, STARTER_PALETTE, state } from "./state.ts";
 
@@ -23,6 +34,9 @@ let onOpenColorsTabCallback: (() => void) | null = null;
 let lastRowCount = 0;
 let lastPaletteSig = "";
 let lastPaletteLen = 0;
+let catalogMetalFilter: MetalId | "all" = "anodized-aluminum";
+let catalogOnlyStocked = true;
+let lastShoppingPlan: ShoppingPlan | null = null;
 
 export function registerSidePanelHooks(opts: {
   preview: Preview;
@@ -43,7 +57,7 @@ function updateColor(i: number, change: Partial<PaletteColor>): void {
         ? {
             ...x,
             ...change,
-            ...(isIdentityChange ? { material: undefined, stock: undefined, stockBySize: undefined } : {}),
+            ...(isIdentityChange ? { material: undefined, stock: undefined, stockBySize: undefined, catalogColor: undefined, metal: undefined } : {}),
           }
         : x,
     ),
@@ -84,7 +98,95 @@ function renderBrush(): void {
 }
 
 function paletteSignature(palette: PaletteColor[]): string {
-  return palette.map((c) => `${c.name}|${c.hex}|${c.stock ?? ""}`).join(";");
+  return palette.map((c) => `${c.name}|${c.hex}|${c.stock ?? ""}|${c.metal ?? ""}|${c.catalogColor ?? ""}`).join(";");
+}
+
+function renderKnownColorsBrowser(): void {
+  const grid = document.getElementById("catalog-swatches");
+  const countEl = document.getElementById("catalog-count");
+  const noteEl = document.getElementById("catalog-metal-note");
+  if (!grid) return;
+
+  const p = current();
+  const ringSize = p.ringSizes[0];
+  const entries = knownColorsFor(ringSize, catalogMetalFilter);
+  const filtered = catalogOnlyStocked ? entries.filter((e) => e.suppliersInSize.length > 0) : entries;
+
+  if (countEl) countEl.textContent = `${filtered.length} shown`;
+  if (noteEl) {
+    noteEl.textContent =
+      catalogMetalFilter === "all"
+        ? `Showing known jump-ring colors across ${SUPPLIER_CATALOG.suppliers.length} suppliers (${ringSize}).`
+        : `${getMetal(catalogMetalFilter).colorNote} (${getMetal(catalogMetalFilter).densityGcm3} g/cm³)`;
+  }
+
+  grid.replaceChildren();
+  if (filtered.length === 0) {
+    grid.append(
+      el("div", {
+        className: "hint",
+        textContent: `No ${catalogMetalFilter === "all" ? "" : getMetal(catalogMetalFilter).label + " "}colors recorded in ${ringSize}. Uncheck the filter above to browse all sizes or click + Custom.`,
+      }),
+    );
+    return;
+  }
+
+  for (const entry of filtered) {
+    const stocked = entry.suppliersInSize.length > 0;
+    const supList = (stocked ? entry.suppliersInSize : entry.suppliersAnySize)
+      .map((id) => getSupplier(id)?.short ?? id.toUpperCase())
+      .slice(0, 4);
+    const inPaletteIdx = p.palette.findIndex(
+      (c) =>
+        (c.catalogColor === entry.name && inferColorMetal(c, p.defaultMetal) === entry.metal) ||
+        (c.name.toLowerCase() === entry.name.toLowerCase() && inferColorMetal(c, p.defaultMetal) === entry.metal),
+    );
+    const btn = el("button", {
+      type: "button",
+      className:
+        "cat-swatch" +
+        (inPaletteIdx >= 0 ? " in-palette" : "") +
+        (!stocked ? " not-in-size" : ""),
+      title: `${entry.name} (${getMetal(entry.metal).label})\n${
+        stocked
+          ? `Stocked in ${ringSize}: ${supList.join(", ")}`
+          : `Not recorded in ${ringSize} — carried in other sizes by: ${supList.join(", ")}`
+      }${inPaletteIdx >= 0 ? "\nAlready in palette — click to select" : "\nClick to add to palette"}`,
+    });
+    const dot = el("span", { className: "cat-dot" });
+    dot.style.background = entry.hex;
+    const info = el("span", { className: "cat-info" },
+      el("span", { className: "cat-name", textContent: entry.name }),
+      el("span", { className: "cat-sups", textContent: stocked ? supList.join("·") : `other sizes` }),
+    );
+    btn.append(dot, info);
+    btn.onclick = () => {
+      const cur = current();
+      const existing = cur.palette.findIndex(
+        (c) =>
+          (c.catalogColor === entry.name && inferColorMetal(c, cur.defaultMetal) === entry.metal) ||
+          (c.name.toLowerCase() === entry.name.toLowerCase() && inferColorMetal(c, cur.defaultMetal) === entry.metal),
+      );
+      if (existing >= 0) {
+        selectColor(existing, true);
+        setStatus(`Selected ${entry.name}`);
+        return;
+      }
+      const nextIdx = cur.palette.length;
+      state.color = nextIdx;
+      lastPaletteSig = "";
+      lastPaletteLen = 0;
+      const newColor: PaletteColor = {
+        name: entry.name,
+        hex: entry.hex,
+        metal: entry.metal,
+        catalogColor: entry.name,
+      };
+      setPattern({ ...cur, palette: [...cur.palette, newColor] });
+      setStatus(`Added ${entry.name} (${getMetal(entry.metal).shortLabel})`, false, true);
+    };
+    grid.append(btn);
+  }
 }
 
 function renderToolbarSwatches(): void {
@@ -265,10 +367,21 @@ function renderStats(): void {
     if (sub) card.append(el("span", { className: "m-sub", textContent: sub }));
     cards.append(card);
   };
+  const usedMetalIds = [...new Set(s.colors.map((c) => inferColorMetal(p.palette[c.index], p.defaultMetal)))];
+  const allPrecious = usedMetalIds.length > 0 && usedMetalIds.every((m) => isPreciousMetal(m));
+  const ozSub = allPrecious
+    ? `${(s.weightGrams / 31.1035).toFixed(2)} troy oz`
+    : `${(s.weightGrams / 28.3495).toFixed(1)} oz`;
   addCard("Total Rings", s.total.toLocaleString(), `${p.cols} × ${p.rows} grid`);
   addCard("Est. Size", `${(s.widthMm / 25.4).toFixed(1)} × ${(s.heightMm / 25.4).toFixed(1)} in`, `${(s.widthMm / 10).toFixed(1)} × ${(s.heightMm / 10).toFixed(1)} cm`);
-  addCard("Est. Weight", `${Math.round(s.weightGrams)} g`, `${(s.weightGrams / 28.35).toFixed(1)} oz`);
+  addCard("Est. Weight", `${Math.round(s.weightGrams)} g`, ozSub);
   addCard("Est. Time", s.hours === undefined ? "—" : `${s.hours.toFixed(1)} hrs`, s.hours === undefined ? "set speed below" : `@ ${state.ringsPerHour}/hr`);
+
+  const weightNote = document.getElementById("weight-metal-note");
+  if (weightNote) {
+    const usedMetals = usedMetalIds.map((m) => getMetal(m).label);
+    weightNote.textContent = `Est. size & weight (${usedMetals.length ? usedMetals.join(", ") : getMetal(p.defaultMetal).label}).`;
+  }
 
   // Cut-out / Gap physical buildability topology check (MM-10)
   const topoEl = document.getElementById("topology-status");
@@ -324,7 +437,235 @@ function renderStats(): void {
   }
 
   $("rows").textContent = rowChartText(p);
+  renderShopping(p, s.colors);
   renderWeaveGuide(p);
+}
+
+function formatPackLabel(packType: "rings" | "oz" | "ozt", packQty: number, ringsPerPack: number, est: boolean): string {
+  const approx = est ? "≈" : "";
+  if (packType === "ozt") return `${packQty} troy oz (${approx}${ringsPerPack}r)`;
+  if (packType === "oz") return `${packQty} oz (${approx}${ringsPerPack}r)`;
+  return `bag of ${ringsPerPack}r`;
+}
+
+function shoppingListText(plan: ShoppingPlan): string {
+  const lines: string[] = [
+    `${state.projectName || "Untitled Inlay"} — Maillemaker Shopping List`,
+    `Ring size: ${plan.ringSize}${state.sparePct > 0 ? ` (+${state.sparePct}% spare included)` : ""}`,
+    `Est. total: ~${formatMoney(plan.estimatedTotalUsd, "USD")} USD${plan.hasUnpricedItems ? " (plus unpriced/custom items)" : ""} · ${plan.totalPacks} packs across ${plan.supplierCount} supplier${plan.supplierCount === 1 ? "" : "s"}`,
+    `Catalog snapshot: ${SUPPLIER_CATALOG.scrapedAt} (prices & stock are estimates; verify on supplier site)`,
+    "",
+  ];
+  for (const g of plan.bySupplier) {
+    lines.push(`=== ${g.supplierName} (${g.region}) — ${g.usdSubtotal !== null ? `est. ${formatMoney(g.usdSubtotal, "USD")}` : "check site"} ===`);
+    for (const item of g.items) {
+      const o = item.selectedOffer!;
+      const packStr = formatPackLabel(o.packType, o.packQty, o.ringsPerPack, o.ringsPerPackEstimated);
+      const costStr = item.estimatedNativeCost !== null ? formatMoney(item.estimatedNativeCost, item.currency) : "check site";
+      const matchTag = o.match === "exact" ? "" : ` [${o.supplierSize}]`;
+      lines.push(`  - ${item.name} (${getMetal(item.metal).label}): need ${item.ringsToBuy.toLocaleString()}r -> ${item.packsNeeded} × ${packStr} = ${costStr}${matchTag}`);
+      lines.push(`    ${o.url}`);
+    }
+    lines.push("");
+  }
+  if (plan.unmatched.length) {
+    lines.push("=== Custom / Source Separately ===");
+    for (const item of plan.unmatched) {
+      lines.push(`  - ${item.name} (${getMetal(item.metal).label}): need ${item.ringsToBuy.toLocaleString()} rings in ${plan.ringSize}`);
+    }
+    lines.push("");
+  }
+  if (plan.coveredByStock.length) {
+    lines.push("=== Covered by On-Hand Stock ===");
+    for (const item of plan.coveredByStock) {
+      lines.push(`  - ${item.name}: need ${item.ringsNeeded.toLocaleString()}r, have ${item.ringsOnHand.toLocaleString()}r`);
+    }
+  }
+  return lines.join("\n");
+}
+
+function renderShopping(p: ReturnType<typeof current>, colorCounts: ReturnType<typeof patternStats>["colors"]): void {
+  const sumCards = document.getElementById("shop-summary-cards");
+  const metaEl = document.getElementById("shop-meta");
+  const colorListEl = document.getElementById("shop-color-list");
+  const supGroupsEl = document.getElementById("shop-supplier-groups");
+  const extraEl = document.getElementById("shop-extra-notes");
+  if (!sumCards || !colorListEl || !supGroupsEl || !extraEl) return;
+
+  const plan = buildShoppingPlan(p, colorCounts, {
+    sparePct: state.sparePct,
+    defaultMetal: p.defaultMetal,
+    preferredSuppliers: state.preferredSuppliers,
+    priceOverrides: state.priceOverrides,
+  });
+  lastShoppingPlan = plan;
+
+  sumCards.replaceChildren();
+  const addCard = (label: string, val: string, sub?: string) => {
+    const card = el("div", { className: "metric-card" },
+      el("span", { className: "m-label", textContent: label }),
+      el("span", { className: "m-val", textContent: val }),
+    );
+    if (sub) card.append(el("span", { className: "m-sub", textContent: sub }));
+    sumCards.append(card);
+  };
+  addCard(
+    "Est. Cost",
+    plan.totalRingsToBuy === 0
+      ? "$0.00"
+      : `~${formatMoney(plan.estimatedTotalUsd, "USD")}${plan.hasUnpricedItems ? "+" : ""}`,
+    plan.totalRingsToBuy === 0 ? "covered by stock" : "excl. shipping & tax",
+  );
+  addCard(
+    "Order Plan",
+    `${plan.totalPacks} pack${plan.totalPacks === 1 ? "" : "s"}`,
+    plan.supplierCount === 0
+      ? "no order needed"
+      : `${plan.supplierCount} supplier${plan.supplierCount === 1 ? "" : "s"} · ${plan.totalRingsToBuy.toLocaleString()}r`,
+  );
+
+  if (metaEl) {
+    metaEl.textContent = `Live catalog (${SUPPLIER_CATALOG.suppliers.length} suppliers, scraped ${SUPPLIER_CATALOG.scrapedAt}). Mixing suppliers is totally fine — pick your favorite shop per color below.`;
+  }
+
+  // Per-color supplier & custom price selector
+  colorListEl.replaceChildren();
+  for (const item of plan.lines) {
+    const row = el("div", { className: "shop-item-card" });
+    const dot = el("span", { className: "dot" });
+    dot.style.background = item.hex;
+    const head = el("div", { className: "shop-item-head" },
+      el("div", { className: "shop-item-title" }, dot, el("strong", { textContent: item.name }), el("span", { className: "metal-tag", textContent: getMetal(item.metal).shortLabel })),
+      el("span", {
+        className: "mono-val",
+        textContent: item.ringsToBuy === 0 ? "In stock ✓" : `Buy ${item.ringsToBuy.toLocaleString()}r`,
+      }),
+    );
+    row.append(head);
+
+    if (item.ringsToBuy === 0) {
+      row.append(el("div", { className: "shop-item-sub", textContent: `Need ${item.ringsNeeded.toLocaleString()}r · you have ${item.ringsOnHand.toLocaleString()}r on hand.` }));
+      colorListEl.append(row);
+      continue;
+    }
+
+    if (item.offers.length === 0) {
+      row.append(
+        el("div", {
+          className: "shop-item-sub warn-text",
+          textContent: `Not found in catalog for ${plan.ringSize}. You can still design with it or check nearby sizes in the Sheet tab.`,
+        }),
+      );
+      colorListEl.append(row);
+      continue;
+    }
+
+    const controls = el("div", { className: "shop-item-controls" });
+    const sel = el("select", { title: `Supplier for ${item.name}` });
+    sel.setAttribute("aria-label", `Supplier for ${item.name}`);
+    for (const o of item.offers) {
+      const sup = getSupplier(o.supplier);
+      const priceTxt = o.price !== null ? formatMoney(o.price, o.currency) : "check site";
+      const matchTxt = o.match === "exact" ? "" : ` [${o.supplierSize}]`;
+      const finishTxt = o.finish && o.finish !== "bare" && o.finish !== "shiny" ? ` (${o.finish})` : "";
+      const opt = el("option", {
+        value: o.supplier,
+        textContent: `${sup?.short ?? o.supplier.toUpperCase()}${finishTxt} · ${priceTxt}/${formatPackLabel(o.packType, o.packQty, o.ringsPerPack, o.ringsPerPackEstimated)}${matchTxt}`,
+      });
+      if (item.selectedOffer?.supplier === o.supplier) opt.selected = true;
+      sel.append(opt);
+    }
+    sel.onchange = () => {
+      state.preferredSuppliers[item.colorIndex] = sel.value;
+      renderShopping(current(), patternStats(current(), layout()!, state.ringsPerHour).colors);
+    };
+
+    const customPrice = el("input", {
+      type: "number",
+      min: "0",
+      step: "0.01",
+      className: "shop-price-override",
+      placeholder: "$/pk",
+      title: "Optional custom USD price per pack",
+      value: item.packPriceOverride !== undefined ? String(item.packPriceOverride) : "",
+    });
+    customPrice.setAttribute("aria-label", `Custom USD pack price for ${item.name}`);
+    customPrice.onchange = () => {
+      const raw = customPrice.value.trim();
+      if (raw === "") delete state.priceOverrides[item.colorIndex];
+      else state.priceOverrides[item.colorIndex] = Math.max(0, Number(raw));
+      renderShopping(current(), patternStats(current(), layout()!, state.ringsPerHour).colors);
+    };
+    controls.append(sel, customPrice);
+    row.append(controls);
+
+    const o = item.selectedOffer!;
+    const subParts: string[] = [
+      `${item.packsNeeded} × ${formatPackLabel(o.packType, o.packQty, o.ringsPerPack, o.ringsPerPackEstimated)}`,
+      item.estimatedNativeCost !== null
+        ? `${formatMoney(item.estimatedNativeCost, item.currency)}${item.currency !== "USD" && item.estimatedUsdCost !== null ? ` (≈${formatMoney(item.estimatedUsdCost, "USD")})` : ""}`
+        : "check price on site",
+    ];
+    if (o.match !== "exact") subParts.push(`close match: ${o.supplierSize}`);
+    row.append(el("div", { className: "shop-item-sub", textContent: subParts.join(" · ") }));
+    colorListEl.append(row);
+  }
+
+  // Grouped by Supplier order cards
+  supGroupsEl.replaceChildren();
+  if (plan.bySupplier.length === 0) {
+    supGroupsEl.append(
+      el("p", {
+        className: "hint",
+        textContent: plan.totalRingsToBuy === 0 ? "All rings are covered by your on-hand stock!" : "No catalog listings matched for this ring size.",
+      }),
+    );
+  } else {
+    for (const g of plan.bySupplier) {
+      const card = el("div", { className: "supplier-order-card" });
+      const subTxt =
+        g.usdSubtotal !== null
+          ? g.currency !== "USD" && g.nativeSubtotal !== null
+            ? `${formatMoney(g.nativeSubtotal, g.currency)} (≈${formatMoney(g.usdSubtotal, "USD")})`
+            : formatMoney(g.usdSubtotal, "USD")
+          : "check site";
+      card.append(
+        el("div", { className: "supplier-order-head" },
+          el("div", {},
+            el("strong", { textContent: g.supplierName }),
+            el("span", { className: "supplier-region", textContent: ` · ${g.region}` }),
+          ),
+          el("span", { className: "mono-val", textContent: subTxt }),
+        ),
+      );
+      for (const item of g.items) {
+        const o = item.selectedOffer!;
+        const dot = el("span", { className: "dot" });
+        dot.style.background = item.hex;
+        const lineEl = el("div", { className: "supplier-order-line" },
+          el("span", { className: "sol-name" }, dot, `${item.name} × ${item.packsNeeded}`),
+          el("a", {
+            className: "sol-link",
+            href: o.url,
+            target: "_blank",
+            rel: "noopener noreferrer",
+            textContent: "Order ↗",
+            title: `Open ${g.supplierName} product page (${o.supplierSize})`,
+          }),
+        );
+        card.append(lineEl);
+      }
+      supGroupsEl.append(card);
+    }
+  }
+
+  // Extra helpful notes (unmatched custom colors or stock-covered items)
+  extraEl.replaceChildren();
+  if (plan.unmatched.length > 0) {
+    const box = el("div", { className: "avail-note spaced-sm" });
+    box.textContent = `Custom / separate sourcing (${plan.ringSize}): ${plan.unmatched.map((u) => `${u.name} (${u.ringsToBuy.toLocaleString()}r)`).join(", ")}.`;
+    extraEl.append(box);
+  }
 }
 
 function setActiveBuildRow(row: number | null): void {
@@ -417,9 +758,10 @@ function renderDrafts(): void {
 function renderKitStock(): void {
   const kit = $("kit-stock-list");
   if (!kit || kit.children.length > 0) return;
+  const workable = new Set(RING_SIZES.map(ringSizeId));
   for (const [size, count] of Object.entries(kitRings)) {
     const tr = document.createElement("tr");
-    tr.insertCell().textContent = size;
+    tr.insertCell().textContent = workable.has(size) ? size : `${size} (too tight for E4-1)`;
     tr.insertCell().textContent = "≈" + count.toLocaleString();
     kit.append(tr);
   }
@@ -427,6 +769,43 @@ function renderKitStock(): void {
 
 export function initSidePanels(): void {
   renderKitStock();
+
+  // Populate Known Ring Colors metal filter
+  const catMetal = document.getElementById("catalog-metal") as HTMLSelectElement | null;
+  if (catMetal) {
+    catMetal.replaceChildren();
+    for (const m of METALS) {
+      catMetal.append(el("option", { value: m.id, textContent: `${m.label} (${m.densityGcm3} g/cm³)` }));
+    }
+    catMetal.append(el("option", { value: "all", textContent: "All metals" }));
+    catMetal.value = catalogMetalFilter;
+    catMetal.onchange = () => {
+      catalogMetalFilter = catMetal.value as MetalId | "all";
+      renderKnownColorsBrowser();
+    };
+  }
+  const catOnly = document.getElementById("catalog-only-stocked") as HTMLInputElement | null;
+  if (catOnly) {
+    catOnly.checked = catalogOnlyStocked;
+    catOnly.onchange = () => {
+      catalogOnlyStocked = catOnly.checked;
+      renderKnownColorsBrowser();
+    };
+  }
+
+  const copyShopBtn = document.getElementById("btn-copy-shopping");
+  if (copyShopBtn) {
+    copyShopBtn.onclick = async () => {
+      if (!lastShoppingPlan) return;
+      const txt = shoppingListText(lastShoppingPlan);
+      try {
+        await navigator.clipboard.writeText(txt);
+        setStatus("Copied shopping list to clipboard");
+      } catch {
+        setStatus("Could not copy automatically — export Rows .txt or select text", true);
+      }
+    };
+  }
 
   $("btn-add-color").onclick = () => {
     const p = current();
@@ -519,9 +898,11 @@ export function initSidePanels(): void {
   };
 
   onRefresh(() => renderPalette());
+  onRefresh(renderKnownColorsBrowser);
   onRefresh(renderBrush);
   onRefresh(renderStats);
   onRefresh(renderDrafts);
   renderPalette(true);
+  renderKnownColorsBrowser();
   renderBrush();
 }

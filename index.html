@@ -92,7 +92,7 @@
             <h3>Palette</h3>
             <div class="group">
               <button id="btn-reset-palette" class="ghost-btn small" title="Reset to starter colors (Silver, Black, Red, Orange, Yellow)">Reset</button>
-              <button id="btn-add-color" class="subtle-btn small" title="Add a color swatch">+ Color</button>
+              <button id="btn-add-color" class="subtle-btn small" title="Add any custom hex color">+ Custom</button>
             </div>
           </div>
 
@@ -104,7 +104,24 @@
             <span></span>
           </div>
           <div id="palette"></div>
-          <p class="hint">Click a numbered square (or keys <kbd>1</kbd>–<kbd>9</kbd>) to paint. Click Pick to change color. Press <kbd>E</kbd> for Gap.</p>
+          <p class="hint">Click a numbered square (or keys <kbd>1</kbd>–<kbd>9</kbd>) to paint. Brush also fills cut-out gaps back in. Press <kbd>E</kbd> for Gap.</p>
+
+          <div class="section-head spaced">
+            <h3>Known Ring Colors</h3>
+            <span class="mono-val" id="catalog-count"></span>
+          </div>
+          <div class="catalog-controls">
+            <label class="field" style="margin-bottom:6px;">Metal
+              <select id="catalog-metal"></select>
+            </label>
+            <label class="checkbox-field" style="margin-bottom:6px;">
+              <input type="checkbox" id="catalog-only-stocked" checked />
+              <span>Only colors stocked in this ring size</span>
+            </label>
+            <p class="hint" id="catalog-metal-note" style="margin:0 0 6px;"></p>
+          </div>
+          <div id="catalog-swatches" class="catalog-swatches"></div>
+          <p class="hint">Tap any known ring color to add it to your palette. Turn off the filter above or click <strong>+ Custom</strong> to design with any color freely.</p>
         </div>
       </div>
 
@@ -143,6 +160,11 @@
             <select id="ring-size"></select>
           </label>
           <div class="ring-spec-chips" id="ring-info"></div>
+          <div id="ring-color-avail" class="avail-note" hidden></div>
+          <label class="field spaced-sm">Default sheet metal (for weight &amp; estimates)
+            <select id="default-metal"></select>
+          </label>
+          <p class="hint" style="margin-top:0;">Wire sizes follow BS 3737 (SWG) &amp; ASTM B258 (AWG). Nominal IDs are mandrel sizes; real rings measure slightly larger due to wire springback.</p>
 
           <div class="section-head spaced"><h3>Canvas dimensions</h3></div>
           <div class="segmented full" id="size-mode-seg">
@@ -167,6 +189,23 @@
             <button type="button" class="chip-btn" data-cols="40" data-rows="30">40×30</button>
             <button type="button" class="chip-btn" data-cols="60" data-rows="40">60×40</button>
           </div>
+
+          <details class="card-details">
+            <summary>Expand canvas (add rows / columns)</summary>
+            <p class="hint" style="margin:0 0 6px;">Add extra rings onto any edge without shifting your existing design.</p>
+            <label class="field">Fill new edge with
+              <select id="expand-fill-mode">
+                <option value="base">Base color (solid rings)</option>
+                <option value="empty">Empty gaps (paint outward)</option>
+              </select>
+            </label>
+            <div class="expand-grid">
+              <button type="button" class="chip-btn" data-expand-side="top">+4 Top</button>
+              <button type="button" class="chip-btn" data-expand-side="bottom">+4 Bottom</button>
+              <button type="button" class="chip-btn" data-expand-side="left">+4 Left</button>
+              <button type="button" class="chip-btn" data-expand-side="right">+4 Right</button>
+            </div>
+          </details>
 
           <details class="card-details" open>
             <summary>Weave layout &amp; drape</summary>
@@ -216,7 +255,7 @@
         <div class="toolbar" id="toolbar" role="toolbar" aria-label="Canvas tools">
           <div class="toolbar-row">
             <div class="tool-group">
-              <button data-tool="brush" class="tool-btn active" title="Brush (B) — Paint rings. Hold Shift for straight line">Brush</button>
+              <button data-tool="brush" class="tool-btn active" title="Brush (B) — Paint rings or restore cut-out gaps. Hold Shift for straight line">Brush</button>
               <button data-tool="eraser" class="tool-btn" title="Gap (E) — Remove rings for cut-outs and shaped edges">Gap</button>
               <button data-tool="fill" class="tool-btn" title="Fill (F) — Paint-bucket fills a connected area">Fill</button>
               <button data-tool="pick" class="tool-btn" title="Pick (I) — Tap any ring to copy its color">Pick</button>
@@ -254,6 +293,8 @@
             <div class="tool-group">
               <button id="btn-mirror-x" class="tool-btn small-tool" title="Flip pattern left/right">Flip ↔</button>
               <button id="btn-mirror-y" class="tool-btn small-tool" title="Flip pattern top/bottom">Flip ↕</button>
+              <button id="btn-rotate-ccw" class="tool-btn small-tool" title="Rotate 90° left (turns artwork relative to horizontal E4-1 weave grain)">Rot ↺</button>
+              <button id="btn-rotate-cw" class="tool-btn small-tool" title="Rotate 90° right (turns artwork relative to horizontal E4-1 weave grain)">Rot ↻</button>
               <button id="btn-guides" class="tool-btn small-tool" title="Toggle grid guides (G)">Guides</button>
               <button id="btn-view-mode" class="tool-btn small-tool" title="Switch between 3D metal rings and 2D flat grid (V)">3D</button>
               <button id="btn-backdrop" class="tool-btn small-tool" title="Change canvas background shade (black / gray / light)">Backdrop</button>
@@ -312,17 +353,18 @@
       <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
     </main>
 
-    <aside class="panel right" id="panel-right" aria-label="Materials and build guide">
+    <aside class="panel right" id="panel-right" aria-label="Materials, shopping list, and build guide">
       <div class="panel-tabs" role="tablist" data-tabgroup="right">
         <button class="tab-btn active" role="tab" aria-selected="true" data-tab="materials">Materials</button>
-        <button class="tab-btn" role="tab" aria-selected="false" data-tab="guide">Weave Guide</button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-tab="shopping">Shopping</button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-tab="guide">Weave</button>
       </div>
 
       <div class="tab-pane active" data-pane="materials">
         <div class="pane-scroll">
           <img id="inlay-reference" alt="Source artwork for the current inlay" hidden />
           <div class="metrics-grid" id="stats-cards"></div>
-          <p class="hint" style="margin-top:-4px;margin-bottom:10px;">Size &amp; weight are calculated estimates (bright aluminum, 2.7 g/cm³).</p>
+          <p class="hint" id="weight-metal-note" style="margin-top:-4px;margin-bottom:10px;">Size &amp; weight are calculated estimates using each color's metal density.</p>
           <dl class="stats" id="stats" hidden></dl>
           <div id="topology-status" class="topology-card" hidden></div>
           <p id="size-warning" class="alert-warn" hidden></p>
@@ -349,6 +391,24 @@
             <p class="hint">Approximate bag counts. Entering an explicit stock number for a color takes precedence.</p>
             <table class="counts"><tbody id="kit-stock-list"></tbody></table>
           </details>
+        </div>
+      </div>
+
+      <div class="tab-pane" data-pane="shopping">
+        <div class="pane-scroll">
+          <div class="metrics-grid" id="shop-summary-cards"></div>
+          <div class="section-head">
+            <h3>By Color</h3>
+            <button type="button" id="btn-copy-shopping" class="subtle-btn small" title="Copy plain-text shopping list with costs &amp; links">Copy list</button>
+          </div>
+          <p class="hint" id="shop-meta" style="margin-top:0;"></p>
+          <div id="shop-color-list" class="shop-color-list"></div>
+
+          <div class="section-head spaced">
+            <h3>Order by Supplier</h3>
+          </div>
+          <div id="shop-supplier-groups" class="shop-supplier-groups"></div>
+          <div id="shop-extra-notes"></div>
         </div>
       </div>
 
@@ -426,6 +486,7 @@
       </div>
       <div class="dialog-body">
         <div class="resize-compare" id="resize-compare"></div>
+        <div id="resize-avail-note" class="avail-note" hidden></div>
         <p id="resize-trim-warn" class="alert-warn" hidden></p>
 
         <div class="micro-label spaced-sm">How should your existing artwork adjust?</div>

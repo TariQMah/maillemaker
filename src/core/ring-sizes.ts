@@ -17,11 +17,13 @@ export function aspectRatio(s: RingSize): number {
   return s.idMm / s.wireMm;
 }
 
-export function e41FitLabel(s: RingSize): "tight" | "ideal" | "loose" {
+export function e41FitLabel(s: RingSize): "very tight" | "tight" | "ideal" | "loose" | "very loose" {
   const ar = aspectRatio(s);
+  if (ar < 3.35) return "very tight";
   if (ar < 3.55) return "tight";
   if (ar <= 5.05) return "ideal";
-  return "loose";
+  if (ar <= 5.85) return "loose";
+  return "very loose";
 }
 
 export function findRingSize(id: string): RingSize {

@@ -1,7 +1,10 @@
+import { checkPatternAvailability } from "../core/catalog.ts";
 import { changeRingSize, kitRings } from "../core/inventory.ts";
-// Sheet controls: ring size, grid size (rings / in / cm), explicit resize strategy modal (MM-01), row mode, and 2D drape.
+// Sheet controls: ring size, default metal, color availability notes, grid size (rings / in / cm), expand edges, explicit resize strategy modal (MM-01), row mode, and 2D drape.
 import { gridForSize, patternStats } from "../core/counts.ts";
 import { layoutStretch2D } from "../core/e41-solver.ts";
+import { expandSheet } from "../core/edit.ts";
+import { METALS, type MetalId } from "../core/metals.ts";
 import { countTrimmedRings, EMPTY, resized, scaledPattern, type Pattern, type ResizeAnchor, type RowMode } from "../core/pattern.ts";
 import { aspectRatio, e41FitLabel, findRingSize, RING_SIZES, ringSizeId } from "../core/ring-sizes.ts";
 import { current, ensureLayouts, layout, onRefresh, resolveLayout, setPattern, setStatus, state } from "./state.ts";
@@ -23,20 +26,48 @@ function hasPaintedArtwork(p: Pattern): boolean {
   return false;
 }
 
+function renderAvailBox(el: HTMLElement | null, p: Pattern, targetSize: string): void {
+  if (!el) return;
+  const issues = checkPatternAvailability(p, targetSize, p.defaultMetal);
+  if (!issues.length) {
+    el.hidden = true;
+    return;
+  }
+  const missing = issues.filter((i) => !i.stockedInTarget);
+  el.hidden = false;
+  if (missing.length === 0) {
+    const allSups = [...new Set(issues.flatMap((i) => i.supplierShorts))].slice(0, 5);
+    el.className = "avail-note ok";
+    el.textContent = `✓ All ${issues.length} painted color${issues.length === 1 ? "" : "s"} stocked in ${targetSize} (${allSups.join(", ")}).`;
+  } else {
+    el.className = "avail-note";
+    const lines = missing.map((m) =>
+      m.alternativeSizes.length
+        ? `${m.name} (carried in ${m.alternativeSizes.slice(0, 3).join(", ")})`
+        : `${m.name} (custom color)`,
+    );
+    el.textContent = `Note: ${issues.length - missing.length} of ${issues.length} colors found in ${targetSize}. Not in catalog for this size: ${lines.join("; ")}.`;
+  }
+}
+
 function render(): void {
   const p = current(), l = layout();
   if (!l) return;
   const s = findRingSize(p.ringSizes[0]);
   $<HTMLSelectElement>("ring-size").value = p.ringSizes[0];
 
+  const metalSel = document.getElementById("default-metal") as HTMLSelectElement | null;
+  if (metalSel) metalSel.value = p.defaultMetal ?? "anodized-aluminum";
+
   const info = $("ring-info");
   info.replaceChildren();
-  for (const txt of [`Wire ${s.wireMm} mm`, `ID ${s.idMm} mm`, `AR ${aspectRatio(s).toFixed(1)} · ${e41FitLabel(s)}`]) {
+  for (const txt of [`Wire ${s.wireMm} mm`, `ID ${s.idMm} mm`, `AR ${aspectRatio(s).toFixed(2)} · ${e41FitLabel(s)}`]) {
     const chip = document.createElement("span");
     chip.className = "spec-chip";
     chip.textContent = txt;
     info.append(chip);
   }
+  renderAvailBox(document.getElementById("ring-color-avail"), p, p.ringSizes[0]);
 
   $<HTMLSelectElement>("row-mode").value = p.rowMode;
 
@@ -122,6 +153,7 @@ function openResizeDialog(req: PendingResize): void {
       return box;
     };
     compare.append(mk("Before", req.before, beforeStats), mk("After", previewPat, afterStats));
+    renderAvailBox(document.getElementById("resize-avail-note"), req.before, req.nextBase.ringSizes[0]);
 
     const warn = $("resize-trim-warn");
     if (strategy === "pad-crop") {
@@ -247,6 +279,32 @@ export function initSheetPanel(): void {
     sel.append(o);
   }
   sel.onchange = () => apply({ ringSize: sel.value });
+
+  const metalSel = document.getElementById("default-metal") as HTMLSelectElement | null;
+  if (metalSel) {
+    metalSel.replaceChildren();
+    for (const m of METALS) {
+      const o = document.createElement("option");
+      o.value = m.id;
+      o.textContent = `${m.label} (${m.densityGcm3} g/cm³)`;
+      metalSel.append(o);
+    }
+    metalSel.onchange = () => {
+      const m = metalSel.value as MetalId;
+      setPattern({ ...current(), defaultMetal: m });
+    };
+  }
+
+  document.querySelectorAll<HTMLButtonElement>("[data-expand-side]").forEach((btn) => {
+    btn.onclick = () => {
+      const side = btn.dataset.expandSide as "top" | "bottom" | "left" | "right";
+      const fillMode = (document.getElementById("expand-fill-mode") as HTMLSelectElement | null)?.value ?? "base";
+      const fill = fillMode === "empty" ? EMPTY : 0;
+      const next = expandSheet(current(), side, 4, fill);
+      setPattern(next);
+      setStatus(`Expanded ${side} by 4 (${next.cols} × ${next.rows})`, false, true);
+    };
+  });
 
   const sxInput = $<HTMLInputElement>("stretch-x");
   const syInput = $<HTMLInputElement>("stretch-y");

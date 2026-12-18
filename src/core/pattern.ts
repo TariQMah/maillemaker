@@ -2,12 +2,15 @@
 // In "alternating" row mode, odd rows hold cols − 1 rings and their last slot is unused (EMPTY).
 
 import paletteData from "../../data/palette.json";
+import type { MetalId } from "./metals.ts";
 
 export const EMPTY = -1;
 
 export interface PaletteColor {
   stockBySize?: Record<string, number>;
   material?: { ringSize: string; supplier: string; sku: string; url: string };
+  metal?: MetalId; // e.g. "anodized-aluminum", "stainless-steel", "sterling-silver"
+  catalogColor?: string; // canonical name in supplier-catalog.json when picked from Known Ring Colors
   name: string;
   hex: string;
   stock?: number; // rings on hand, user-entered
@@ -29,6 +32,7 @@ export interface Pattern {
   relax: number;
   stretchX?: number;
   stretchY?: number;
+  defaultMetal?: MetalId;
 }
 
 export const DEFAULT_PALETTE: PaletteColor[] = paletteData.colors;
@@ -105,7 +109,7 @@ export function resized(p: Pattern, cols: number, rows: number, fill = 0, rowMod
       else if (slotExists(p, srcR, srcC)) next.rings[r * cols + c] = EMPTY;
     }
   }
-  return { ...next, referenceImage: p.referenceImage, stretchX: p.stretchX, stretchY: p.stretchY };
+  return { ...next, referenceImage: p.referenceImage, stretchX: p.stretchX, stretchY: p.stretchY, defaultMetal: p.defaultMetal };
 }
 
 /** Resize the grid AND nearest-neighbor scale the existing artwork to fill the new dimensions. */
@@ -120,7 +124,7 @@ export function scaledPattern(p: Pattern, cols: number, rows: number, rowMode = 
       next.rings[r * cols + c] = p.rings[srcR * p.cols + srcC];
     }
   }
-  return { ...next, referenceImage: p.referenceImage, stretchX: p.stretchX, stretchY: p.stretchY };
+  return { ...next, referenceImage: p.referenceImage, stretchX: p.stretchX, stretchY: p.stretchY, defaultMetal: p.defaultMetal };
 }
 
 /** Count how many non-background / painted rings would be trimmed by an anchored resize. */

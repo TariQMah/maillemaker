@@ -1,5 +1,5 @@
 // Pattern edits. All return a new Pattern.
-import { getRing, rowLength, slotExists, type Pattern } from "./pattern.ts";
+import { EMPTY, getRing, newPattern, rowLength, slotExists, type Pattern } from "./pattern.ts";
 
 /** Rings that touch (r, c) in E4-1: same-row neighbors plus the 4 linked rings above and below. */
 export function neighbors(p: Pattern, r: number, c: number): [number, number][] {
@@ -38,6 +38,77 @@ export function mirror(p: Pattern, axis: "x" | "y"): Pattern {
     }
   }
   return { ...p, rings };
+}
+
+/**
+ * Rotate artwork 90° clockwise ("cw") or counter-clockwise ("ccw") relative to the horizontal E4-1 weave grain.
+ * Swaps cols ↔ rows so chainmaillers can switch whether a design hangs along the tight or stretchy axis.
+ */
+export function rotatePattern(p: Pattern, dir: "cw" | "ccw"): Pattern {
+  const newCols = p.rows;
+  const newRows = p.cols;
+  const next = newPattern({
+    cols: newCols,
+    rows: newRows,
+    rowMode: p.rowMode,
+    ringSize: p.ringSizes[0],
+    palette: p.palette,
+    background: EMPTY,
+    relax: p.relax,
+  });
+  for (let r = 0; r < newRows; r++) {
+    for (let c = 0; c < rowLength(next, r); c++) {
+      const srcR = dir === "cw" ? p.rows - 1 - c : c;
+      const srcC = dir === "cw" ? r : p.cols - 1 - r;
+      next.rings[r * newCols + c] = slotExists(p, srcR, srcC) ? p.rings[srcR * p.cols + srcC] : EMPTY;
+    }
+  }
+  return {
+    ...next,
+    referenceImage: p.referenceImage,
+    stretchX: p.stretchX,
+    stretchY: p.stretchY,
+    defaultMetal: p.defaultMetal,
+  };
+}
+
+/** Expand the sheet by adding `amount` rows or columns onto one side without disturbing existing rings. */
+export function expandSheet(
+  p: Pattern,
+  side: "top" | "bottom" | "left" | "right",
+  amount = 4,
+  fill: number = 0,
+): Pattern {
+  const n = Math.max(1, Math.min(40, Math.round(amount)));
+  const newCols = side === "left" || side === "right" ? Math.min(200, p.cols + n) : p.cols;
+  const newRows = side === "top" || side === "bottom" ? Math.min(200, p.rows + n) : p.rows;
+  const offC = side === "left" ? newCols - p.cols : 0;
+  const offR = side === "top" ? newRows - p.rows : 0;
+  const next = newPattern({
+    cols: newCols,
+    rows: newRows,
+    rowMode: p.rowMode,
+    ringSize: p.ringSizes[0],
+    palette: p.palette,
+    background: fill,
+    relax: p.relax,
+  });
+  for (let r = 0; r < p.rows; r++) {
+    for (let c = 0; c < rowLength(p, r); c++) {
+      const nr = r + offR;
+      const nc = c + offC;
+      if (slotExists(next, nr, nc)) {
+        next.rings[nr * newCols + nc] = p.rings[r * p.cols + c];
+      }
+    }
+  }
+  return {
+    ...next,
+    referenceImage: p.referenceImage,
+    stretchX: p.stretchX,
+    stretchY: p.stretchY,
+    defaultMetal: p.defaultMetal,
+  };
 }
 
 export type MirrorMode = "off" | "x" | "y" | "xy";

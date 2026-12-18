@@ -12,11 +12,11 @@ export type ViewMode = "3d" | "2d";
 export type BackdropMode = "dark" | "slate" | "light";
 
 export const STARTER_PALETTE: PaletteColor[] = [
-  { name: "silver", hex: "#c9ccd1" },
-  { name: "black", hex: "#141416" },
-  { name: "red", hex: "#b8181e" },
-  { name: "orange", hex: "#df6214" },
-  { name: "yellow", hex: "#e8c41c" },
+  { name: "silver", hex: "#c9ccd1", catalogColor: "Bright Aluminum" },
+  { name: "black", hex: "#141416", catalogColor: "Black" },
+  { name: "red", hex: "#b8181e", catalogColor: "Red" },
+  { name: "orange", hex: "#df6214", catalogColor: "Orange" },
+  { name: "yellow", hex: "#e8c41c", catalogColor: "Yellow" },
 ];
 
 export function resolveLayout(layouts: E41Layout[], p: Pattern): E41Layout | null {
@@ -49,6 +49,8 @@ export const state = {
   completedRows: new Set<number>(),
   ringsPerHour: undefined as number | undefined,
   sparePct: 0,
+  preferredSuppliers: {} as Record<number, string>,
+  priceOverrides: {} as Record<number, number>,
 };
 
 const listeners: (() => void)[] = [];

@@ -1,5 +1,7 @@
+import { inferColorMetal } from "./catalog.ts";
 import type { E41Layout } from "./e41-solver.ts";
 import { inventoryFor } from "./inventory.ts";
+import { isPreciousMetal, metalDensity } from "./metals.ts";
 import { EMPTY, rowLength, type Pattern } from "./pattern.ts";
 import { findRingSize, ringMassGrams } from "./ring-sizes.ts";
 
@@ -60,12 +62,18 @@ export function patternStats(p: Pattern, layout: E41Layout, ringsPerHour?: numbe
     })
     .sort((a, b) => b.count - a.count);
   const total = colors.reduce((n, c) => n + c.count, 0);
-  const mass = ringMassGrams(findRingSize(p.ringSizes[0]));
+  const ringSpec = findRingSize(p.ringSizes[0]);
+  let weightGrams = 0;
+  for (const c of colors) {
+    const sw = p.palette[c.index];
+    const density = sw ? metalDensity(inferColorMetal(sw, p.defaultMetal)) : 2.7;
+    weightGrams += c.count * ringMassGrams(ringSpec, density);
+  }
   return {
     colors,
     total,
     ...sheetSizeMm(p, layout),
-    weightGrams: total * mass,
+    weightGrams,
     hours: ringsPerHour && ringsPerHour > 0 ? total / ringsPerHour : undefined,
   };
 }
@@ -109,11 +117,13 @@ export function fabricationReportText(
 ): string {
   const s = patternStats(p, layout, opts.ringsPerHour);
   const spare = Math.max(0, opts.sparePct ?? 0);
+  const allPrecious = s.colors.length > 0 && s.colors.every((c) => isPreciousMetal(inferColorMetal(p.palette[c.index], p.defaultMetal)));
+  const ozTxt = allPrecious ? `${(s.weightGrams / 31.1035).toFixed(2)} troy oz` : `${(s.weightGrams / 28.3495).toFixed(1)} oz`;
   const lines: string[] = [
     `${opts.projectName || "Untitled Maille Pattern"} — Maillemaker E4-1 Build Sheet`,
     `Ring size: ${p.ringSizes[0]} | Grid: ${p.cols} × ${p.rows} (${p.rowMode} rows) | Total rings: ${s.total.toLocaleString()}`,
     `Estimated finished size: ${(s.widthMm / 25.4).toFixed(1)} × ${(s.heightMm / 25.4).toFixed(1)} in (${(s.widthMm / 10).toFixed(1)} × ${(s.heightMm / 10).toFixed(1)} cm) — estimate only`,
-    `Estimated weight: ${Math.round(s.weightGrams)} g (${(s.weightGrams / 28.35).toFixed(1)} oz)${s.hours !== undefined ? ` | Est. time: ${s.hours.toFixed(1)} h` : ""}`,
+    `Estimated weight: ${Math.round(s.weightGrams)} g (${ozTxt})${s.hours !== undefined ? ` | Est. time: ${s.hours.toFixed(1)} h` : ""}`,
     `Weave direction: Row 1 at top, left → right`,
     "",
     `MATERIALS${spare > 0 ? ` (includes +${spare}% spare)` : ""}:`,

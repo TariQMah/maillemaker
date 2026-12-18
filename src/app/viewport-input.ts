@@ -1,5 +1,5 @@
 // Mouse, keyboard & iPad touch input on the viewport: painting, eraser, brush sizes, corner-handle & pinch image resize, multi-finger undo/redo.
-import { brushDisk, floodFill, lineBetween, lockToStraightLine, mirror, mirrorPoints, replaceColor, type MirrorMode } from "../core/edit.ts";
+import { brushDisk, floodFill, lineBetween, lockToStraightLine, mirror, mirrorPoints, replaceColor, rotatePattern, type MirrorMode } from "../core/edit.ts";
 import { EMPTY, getRing, withRings, type Pattern } from "../core/pattern.ts";
 import { findRingSize } from "../core/ring-sizes.ts";
 import type { Preview, RingHit } from "./preview.ts";
@@ -319,6 +319,16 @@ export function initViewportInput(preview: Preview, onSaveShortcut?: () => void)
   document.getElementById("btn-redo")!.onclick = () => undoRedo(true);
   document.getElementById("btn-mirror-x")!.onclick = () => setPattern(mirror(current(), "x"));
   document.getElementById("btn-mirror-y")!.onclick = () => setPattern(mirror(current(), "y"));
+  document.getElementById("btn-rotate-ccw")?.addEventListener("click", async () => {
+    await setPattern(rotatePattern(current(), "ccw"));
+    preview.fit();
+    setStatus("Rotated 90° left (across E4-1 weave grain)", false, true);
+  });
+  document.getElementById("btn-rotate-cw")?.addEventListener("click", async () => {
+    await setPattern(rotatePattern(current(), "cw"));
+    preview.fit();
+    setStatus("Rotated 90° right (across E4-1 weave grain)", false, true);
+  });
   document.getElementById("btn-fit")!.onclick = () => preview.fit();
   document.getElementById("btn-zoom-in")!.onclick = () => preview.zoomBy(1.25);
   document.getElementById("btn-zoom-out")!.onclick = () => preview.zoomBy(0.8);
