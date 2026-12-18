@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_IMAGE_SETTINGS, fitPlacement, imageToPattern, type Pixels } from "../src/core/image-to-pattern.ts";
-import { newPattern, resized, rowLength, getRing } from "../src/core/pattern.ts";
+import {
+  DEFAULT_IMAGE_SETTINGS,
+  detectPixelArt,
+  extractPaletteFromPixels,
+  fitPlacement,
+  imageToPattern,
+  type Pixels,
+} from "../src/core/image-to-pattern.ts";
+import { brushDisk, fillSheet } from "../src/core/edit.ts";
+import { EMPTY, newPattern, resized, rowLength, getRing } from "../src/core/pattern.ts";
 
 const layout = { sx: 5.2, sy: 5.0, tilt: 0.66 };
 const SILVER = 0, BLACK = 1, RED = 2, WHITE = 9;
@@ -86,5 +94,97 @@ describe("imageToPattern", () => {
     expect(count(p1, RED)).toBe(count(p2, RED));
     expect(count(p2, BLACK)).toBeGreaterThan(count(p1, BLACK));
     expect(count(p1, BLACK)).toBeGreaterThan(0);
+  });
+
+  it("maps a 20x20 pixel image 1:1 onto a 20x20 ring grid with zero drift", () => {
+    const img = image(20, 20, (x, y) => {
+      if (x === y) return [200, 20, 25, 255]; // red diagonal
+      if ((x + y) % 2 === 0) return [15, 15, 18, 255]; // black checker
+      return [250, 250, 250, 255]; // white checker
+    });
+    const p = imageToPattern(img, base, layout, {
+      ...settings,
+      mapping: "grid",
+      knockout: false,
+      removeLone: false,
+    });
+    for (let r = 0; r < 20; r++) {
+      for (let c = 0; c < 20; c++) {
+        const expected = r === c ? RED : (r + c) % 2 === 0 ? BLACK : WHITE;
+        expect(getRing(p, r, c)).toBe(expected);
+      }
+    }
+  });
+
+  it("detects upscaled 20x20 pixel art (200x200) and maps every square 1:1", () => {
+    const img = image(200, 200, (x, y) => {
+      const gx = Math.floor(x / 10), gy = Math.floor(y / 10);
+      if (gx === 10 || gy === 10) return [200, 20, 25, 255];
+      return (gx + gy) % 2 === 0 ? [15, 15, 18, 255] : [250, 250, 250, 255];
+    });
+    const info = detectPixelArt(img);
+    expect(info.isPixelArt).toBe(true);
+    expect(info.suggestedCols).toBe(20);
+    expect(info.suggestedRows).toBe(20);
+    expect(info.blockSize).toBe(10);
+
+    const p = imageToPattern(img, base, layout, {
+      ...settings,
+      mapping: "grid",
+      knockout: false,
+      removeLone: false,
+    });
+    for (let r = 0; r < 20; r++) {
+      for (let c = 0; c < 20; c++) {
+        const expected = c === 10 || r === 10 ? RED : (r + c) % 2 === 0 ? BLACK : WHITE;
+        expect(getRing(p, r, c)).toBe(expected);
+      }
+    }
+  });
+
+  it("edge knockout removes outer white background while preserving interior white", () => {
+    // White outer background, black ring frame, white interior square
+    const img = image(20, 20, (x, y) => {
+      if (x < 3 || x > 16 || y < 3 || y > 16) return [250, 250, 250, 255];
+      if (x < 6 || x > 13 || y < 6 || y > 13) return [15, 15, 18, 255];
+      return [250, 250, 250, 255];
+    });
+    const p = imageToPattern(img, base, layout, {
+      ...settings,
+      mapping: "grid",
+      knockout: true,
+      knockoutMode: "edge",
+      removeLone: false,
+    });
+    expect(getRing(p, 0, 0)).toBe(SILVER); // outer white knocked out to base metal
+    expect(getRing(p, 4, 10)).toBe(BLACK); // black border preserved
+    expect(getRing(p, 10, 10)).toBe(WHITE); // interior white preserved!
+  });
+
+  it("maps transparent pixels to EMPTY gaps when transparent='empty'", () => {
+    const img = image(20, 20, (x, y) => (x >= 5 && x < 15 && y >= 5 && y < 15 ? [200, 20, 25, 255] : [0, 0, 0, 0]));
+    const p = imageToPattern(img, base, layout, {
+      ...settings,
+      mapping: "grid",
+      knockout: false,
+      transparent: "empty",
+      removeLone: false,
+    });
+    expect(getRing(p, 0, 0)).toBe(EMPTY);
+    expect(getRing(p, 10, 10)).toBe(RED);
+  });
+
+  it("extractPaletteFromPixels extracts exact distinct colors from pixel art", () => {
+    const img = image(20, 20, (x) => (x < 10 ? [20, 20, 24, 255] : x < 16 ? [200, 24, 30, 255] : [245, 200, 20, 255]));
+    const pal = extractPaletteFromPixels(img, 6);
+    expect(pal.length).toBe(3);
+  });
+
+  it("brushDisk and fillSheet work cleanly on E4-1 grid", () => {
+    expect(brushDisk(base, { row: 10, col: 10 }, 1)).toHaveLength(1);
+    expect(brushDisk(base, { row: 10, col: 10 }, 2)).toHaveLength(7);
+    expect(brushDisk(base, { row: 10, col: 10 }, 3)).toHaveLength(19);
+    const filled = fillSheet(base, RED);
+    expect(filled.rings.every((c) => c === RED)).toBe(true);
   });
 });

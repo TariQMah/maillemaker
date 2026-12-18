@@ -1,14 +1,21 @@
-// three.js E4-1 preview: one InstancedMesh of tori, orthographic top-down camera, PBR metal.
+// three.js E4-1 preview: InstancedMesh of tori (3D PBR metal) or flat discs (2D chart mode), orthographic top-down camera.
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { e41Ring, type E41Layout } from "../core/e41-solver.ts";
 import { EMPTY, rowLength, type Pattern } from "../core/pattern.ts";
 import type { RingSize } from "../core/ring-sizes.ts";
+import type { BackdropMode, ViewMode } from "./state.ts";
 
 export interface RingHit {
   row: number;
   col: number;
 }
+
+const BACKDROPS: Record<BackdropMode, string> = {
+  dark: "#161922",
+  slate: "#323846",
+  light: "#dfe4ec",
+};
 
 export class Preview {
   readonly renderer: THREE.WebGLRenderer;
@@ -18,31 +25,44 @@ export class Preview {
   private slotOfInstance: number[] = [];
   private placeOfInstance: { pos: THREE.Vector3; q: THREE.Quaternion }[] = [];
   private instanceOfSlot = new Map<number, number>();
-  private material: THREE.MeshStandardMaterial;
+  private material3d: THREE.MeshStandardMaterial;
+  private material2d: THREE.MeshBasicMaterial;
   private pattern?: Pattern;
   private layout?: E41Layout;
   private size?: RingSize;
+  private viewMode: ViewMode = "3d";
+  private backdrop: BackdropMode = "dark";
+  private highlightedRow: number | null = null;
   private dirty = true;
   private viewHeightMm = 100; // world height visible at zoom 1
   private guides?: THREE.Group;
   private guidesOn = false;
   private overlay?: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  private hoverGroup?: THREE.Group;
+  private rowBand?: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  private cameraListeners: (() => void)[] = [];
 
   constructor(private container: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.12;
     container.appendChild(this.renderer.domElement);
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.background = new THREE.Color("#25262b");
-    const key = new THREE.DirectionalLight(0xffffff, 1.2);
-    key.position.set(-40, 60, 100);
+    this.scene.background = new THREE.Color(BACKDROPS[this.backdrop]);
+
+    const key = new THREE.DirectionalLight(0xffffff, 1.35);
+    key.position.set(-45, 65, 110);
     this.scene.add(key);
 
-    this.material = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1, roughness: 0.34 });
+    const rim = new THREE.DirectionalLight(0xdce8ff, 0.55);
+    rim.position.set(55, -50, 75);
+    this.scene.add(rim);
+
+    this.material3d = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.92, roughness: 0.30 });
+    this.material2d = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
     this.camera.position.set(0, 0, 50);
 
     new ResizeObserver(() => this.resize()).observe(container);
@@ -57,6 +77,36 @@ export class Preview {
     loop();
   }
 
+  onCameraChange(fn: () => void): void {
+    this.cameraListeners.push(fn);
+  }
+
+  private emitCameraChange(): void {
+    for (const fn of this.cameraListeners) fn();
+  }
+
+  setViewMode(mode: ViewMode): void {
+    if (this.viewMode === mode) return;
+    this.viewMode = mode;
+    if (this.pattern && this.layout && this.size) {
+      this.build();
+      this.updateColors();
+    }
+    this.dirty = true;
+  }
+
+  setBackdrop(mode: BackdropMode): void {
+    this.backdrop = mode;
+    this.scene.background = new THREE.Color(BACKDROPS[mode]);
+    this.dirty = true;
+  }
+
+  setHighlightedRow(row: number | null): void {
+    this.highlightedRow = row;
+    this.updateRowBand();
+    this.updateColors();
+  }
+
   /** Rebuild geometry and placement (ring size, layout or grid shape changed). */
   setPattern(p: Pattern, layout: E41Layout, size: RingSize, fit = false): void {
     const shapeChanged =
@@ -68,6 +118,7 @@ export class Preview {
       this.size = size;
       this.build();
     }
+    this.updateRowBand();
     this.updateColors();
     if (fit) this.fit();
     this.dirty = true;
@@ -81,8 +132,13 @@ export class Preview {
       this.mesh.dispose();
     }
     const bigR = (size.idMm + size.wireMm) / 2;
-    const geom = new THREE.TorusGeometry(bigR, size.wireMm / 2, 8, 32);
+    const is2d = this.viewMode === "2d";
+    const geom = is2d
+      ? new THREE.CircleGeometry(Math.min(layout.sx, layout.sy) * 0.44, 24)
+      : new THREE.TorusGeometry(bigR, size.wireMm / 2, 10, 32);
+
     this.slotOfInstance = [];
+    this.placeOfInstance = [];
     this.instanceOfSlot.clear();
     for (let r = 0; r < p.rows; r++) {
       for (let c = 0; c < rowLength(p, r); c++) {
@@ -90,14 +146,19 @@ export class Preview {
         this.slotOfInstance.push(r * p.cols + c);
       }
     }
-    const mesh = new THREE.InstancedMesh(geom, this.material, this.slotOfInstance.length);
+    const mesh = new THREE.InstancedMesh(geom, is2d ? this.material2d : this.material3d, this.slotOfInstance.length);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), pos = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
     const zAxis = new THREE.Vector3(0, 0, 1);
+    const flatQ = new THREE.Quaternion();
     this.slotOfInstance.forEach((slot, i) => {
       const row = Math.floor(slot / p.cols), col = slot % p.cols;
       const { center, normal } = e41Ring(row, col, layout);
-      pos.set(center[0], -center[1], center[2]);
-      q.setFromUnitVectors(zAxis, new THREE.Vector3(normal[0], normal[1], normal[2]));
+      pos.set(center[0], -center[1], is2d ? 0 : center[2]);
+      if (is2d) {
+        q.copy(flatQ);
+      } else {
+        q.setFromUnitVectors(zAxis, new THREE.Vector3(normal[0], normal[1], normal[2]));
+      }
       this.placeOfInstance[i] = { pos: pos.clone(), q: q.clone() };
       mesh.setMatrixAt(i, m.compose(pos, q, one));
     });
@@ -140,24 +201,97 @@ export class Preview {
     const q = (a: number, b: number) => [a + (b - a) / 4, a + (3 * (b - a)) / 4];
     this.guides = new THREE.Group();
     this.guides.add(
-      lines(every5(p.cols, x), every5(p.rows, y), "#ffffff", 0.4),
-      lines(q(x(0), x(p.cols - 1)), q(y(0), y(p.rows - 1)), "#3ad4ff", 1, true),
-      lines([midX], [midY], "#ffffff", 1),
+      lines(every5(p.cols, x), every5(p.rows, y), "#ffffff", 0.35),
+      lines(q(x(0), x(p.cols - 1)), q(y(0), y(p.rows - 1)), "#38bdf8", 0.9, true),
+      lines([midX], [midY], "#ffffff", 0.95),
     );
     this.guides.visible = this.guidesOn;
     this.scene.add(this.guides);
+  }
+
+  private updateRowBand(): void {
+    if (this.rowBand) {
+      this.scene.remove(this.rowBand);
+      this.rowBand.geometry.dispose();
+      this.rowBand.material.dispose();
+      this.rowBand = undefined;
+    }
+    const p = this.pattern, l = this.layout;
+    if (!p || !l || this.highlightedRow === null || this.highlightedRow < 0 || this.highlightedRow >= p.rows) {
+      this.dirty = true;
+      return;
+    }
+    const b = this.bounds();
+    const w = b.max.x - b.min.x + l.sx;
+    const h = l.sy * 1.12;
+    const cy = -this.highlightedRow * l.sy;
+    const mat = new THREE.MeshBasicMaterial({ color: "#e05a3a", transparent: true, opacity: 0.2, depthTest: false, toneMapped: false });
+    this.rowBand = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+    this.rowBand.position.set((b.min.x + b.max.x) / 2, cy, 12);
+    this.rowBand.renderOrder = 8;
+    this.scene.add(this.rowBand);
+    this.dirty = true;
+  }
+
+  /** Subtle ring cursor showing which ring(s) will be painted on click/drag. */
+  setHoverRings(hits: RingHit[]): void {
+    if (this.hoverGroup) {
+      this.scene.remove(this.hoverGroup);
+      this.hoverGroup.traverse((o) => {
+        if (o instanceof THREE.LineLoop) {
+          o.geometry.dispose();
+          (o.material as THREE.Material).dispose();
+        }
+      });
+      this.hoverGroup = undefined;
+    }
+    const l = this.layout, s = this.size;
+    if (!hits.length || !l || !s) {
+      this.dirty = true;
+      return;
+    }
+    const r = Math.min(l.sx, l.sy) * 0.48;
+    const segs = 24;
+    const pts: number[] = [];
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      pts.push(Math.cos(a) * r, Math.sin(a) * r, 0);
+    }
+    const geom = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+    const mat = new THREE.LineBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.85, depthTest: false, toneMapped: false });
+    this.hoverGroup = new THREE.Group();
+    for (const h of hits) {
+      const { center } = e41Ring(h.row, h.col, l);
+      const loop = new THREE.LineLoop(geom, mat);
+      loop.position.set(center[0], -center[1], 28);
+      loop.renderOrder = 25;
+      this.hoverGroup.add(loop);
+    }
+    this.scene.add(this.hoverGroup);
+    this.dirty = true;
   }
 
   updateColors(): void {
     const p = this.pattern, mesh = this.mesh;
     if (!p || !mesh) return;
     const color = new THREE.Color();
+    const dimColor = new THREE.Color(BACKDROPS[this.backdrop]);
     const cache = p.palette.map((c) => new THREE.Color(c.hex));
-    // a gap (no ring) shows as a small faint ring, so it is clearly empty but can still be painted back
-    const m = new THREE.Matrix4(), full = new THREE.Vector3(1, 1, 1), small = new THREE.Vector3(0.3, 0.3, 0.3);
+    // a gap (no ring) shows as a small faint dot/ring so it is clearly empty but still paintable
+    const m = new THREE.Matrix4(), full = new THREE.Vector3(1, 1, 1), small = new THREE.Vector3(0.26, 0.26, 0.26);
+    const hl = this.highlightedRow;
     this.slotOfInstance.forEach((slot, i) => {
+      const row = Math.floor(slot / p.cols);
       const idx = p.rings[slot], at = this.placeOfInstance[i];
-      mesh.setColorAt(i, idx === EMPTY ? color.set("#55565c") : cache[idx] ?? color.set("#f0f"));
+      if (idx === EMPTY) {
+        color.set("#4c5363");
+      } else {
+        color.copy(cache[idx] ?? color.set("#f0f"));
+      }
+      if (hl !== null && row !== hl) {
+        color.lerp(dimColor, 0.62);
+      }
+      mesh.setColorAt(i, color);
       mesh.setMatrixAt(i, m.compose(at.pos, at.q, idx === EMPTY ? small : full));
     });
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
@@ -166,7 +300,7 @@ export class Preview {
   }
 
   /** Show a tracing image above the rings, covering the world rect (top-left x0,y0; size w×h mm), or hide it with null. */
-  setOverlay(image: HTMLCanvasElement | null, rect?: { x0: number; y0: number; w: number; h: number }, opacity = 0.5): void {
+  setOverlay(image: HTMLCanvasElement | null, rect?: { x0: number; y0: number; w: number; h: number }, opacity = 0.5, crisp = false): void {
     if (this.overlay) {
       this.scene.remove(this.overlay);
       this.overlay.material.map?.dispose();
@@ -177,6 +311,11 @@ export class Preview {
     if (image && rect) {
       const tex = new THREE.CanvasTexture(image);
       tex.colorSpace = THREE.SRGBColorSpace;
+      if (crisp) {
+        tex.magFilter = THREE.NearestFilter;
+        tex.minFilter = THREE.NearestFilter;
+        tex.generateMipmaps = false;
+      }
       const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity, depthTest: false, toneMapped: false });
       this.overlay = new THREE.Mesh(new THREE.PlaneGeometry(rect.w, rect.h), mat);
       this.overlay.position.set(rect.x0 + rect.w / 2, rect.y0 - rect.h / 2, 20);
@@ -200,16 +339,26 @@ export class Preview {
     const { width, height } = this.viewSize();
     const aspect = width / height;
     const w = b.max.x - b.min.x, h = b.max.y - b.min.y;
-    this.viewHeightMm = Math.max(h, w / aspect) * 1.06;
+    // Leave subtle breathing room for the floating top toolbar and bottom swatch dock
+    this.viewHeightMm = Math.max(h * 1.18, (w / aspect) * 1.1);
     this.camera.zoom = 1;
     this.camera.position.set((b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2, 50);
     this.updateCamera();
   }
 
+  getZoomPercent(): number {
+    return Math.round(this.camera.zoom * 100);
+  }
+
+  zoomBy(factor: number): void {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.zoomAt(factor, rect.left + rect.width / 2, rect.top + rect.height / 2);
+  }
+
   /** Zoom by factor, keeping the world point under (clientX, clientY) fixed. */
   zoomAt(factor: number, clientX: number, clientY: number): void {
     const before = this.toWorld(clientX, clientY);
-    this.camera.zoom = THREE.MathUtils.clamp(this.camera.zoom * factor, 0.05, 80);
+    this.camera.zoom = THREE.MathUtils.clamp(this.camera.zoom * factor, 0.1, 80);
     this.updateCamera();
     const after = this.toWorld(clientX, clientY);
     this.camera.position.x += before.x - after.x;
@@ -232,6 +381,13 @@ export class Preview {
     return new THREE.Vector2(ndc.x, ndc.y);
   }
 
+  /** Project a world (x, y) point in mm to container-local CSS pixels. */
+  worldToLocal(wx: number, wy: number): { x: number; y: number } {
+    const v = new THREE.Vector3(wx, wy, 0).project(this.camera);
+    const { width, height } = this.viewSize();
+    return { x: ((v.x + 1) / 2) * width, y: ((1 - v.y) / 2) * height };
+  }
+
   /** Nearest existing ring to the screen point, if the point is over a ring. */
   pick(clientX: number, clientY: number): RingHit | null {
     const p = this.pattern, l = this.layout, s = this.size;
@@ -248,13 +404,27 @@ export class Preview {
       const d = Math.hypot(x - cx, y - cy);
       if (d < bestD) { bestD = d; best = { row: r, col: c }; }
     }
-    return bestD <= (s.idMm + s.wireMm) / 2 ? best : null;
+    return bestD <= Math.max((s.idMm + s.wireMm) / 2, l.sx * 0.52) ? best : null;
   }
 
-  /** PNG data URL of the current view. */
-  toPNG(): string {
+  /** PNG data URL of the current view, optionally with transparent background and without UI overlays. */
+  toPNG(transparent = false): string {
+    const prevBg = this.scene.background;
+    const prevHover = this.hoverGroup?.visible;
+    const prevBand = this.rowBand?.visible;
+    if (this.hoverGroup) this.hoverGroup.visible = false;
+    if (this.rowBand) this.rowBand.visible = false;
+    if (transparent) {
+      this.scene.background = null;
+      this.renderer.setClearColor(0x000000, 0);
+    }
     this.renderer.render(this.scene, this.camera);
-    return this.renderer.domElement.toDataURL("image/png");
+    const url = this.renderer.domElement.toDataURL("image/png");
+    this.scene.background = prevBg;
+    if (this.hoverGroup && prevHover !== undefined) this.hoverGroup.visible = prevHover;
+    if (this.rowBand && prevBand !== undefined) this.rowBand.visible = prevBand;
+    this.dirty = true;
+    return url;
   }
 
   private viewSize(): { width: number; height: number } {
@@ -273,5 +443,6 @@ export class Preview {
     Object.assign(this.camera, { left: -halfW, right: halfW, top: halfH, bottom: -halfH });
     this.camera.updateProjectionMatrix();
     this.dirty = true;
+    this.emitCameraChange();
   }
 }

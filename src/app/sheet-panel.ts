@@ -1,5 +1,5 @@
 import { changeRingSize, kitRings } from "../core/inventory.ts";
-// Sheet controls: ring size, grid size (rings / in / cm), row mode, tight ↔ stretched.
+// Sheet controls: ring size, grid size (rings / in / cm), quick presets, row mode, tight ↔ stretched.
 import { gridForSize, patternStats } from "../core/counts.ts";
 import { pickLayout } from "../core/e41-solver.ts";
 import { resized, type RowMode } from "../core/pattern.ts";
@@ -15,43 +15,66 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 function render(): void {
   const p = current(), l = layout()!, s = findRingSize(p.ringSizes[0]);
   $<HTMLSelectElement>("ring-size").value = p.ringSizes[0];
-  $("ring-info").textContent = `wire ${s.wireMm} mm · ID ${s.idMm} mm · AR ${aspectRatio(s).toFixed(1)}`;
+
+  const info = $("ring-info");
+  info.replaceChildren();
+  for (const txt of [`Wire ${s.wireMm} mm`, `ID ${s.idMm} mm`, `AR ${aspectRatio(s).toFixed(1)}`]) {
+    const chip = document.createElement("span");
+    chip.className = "spec-chip";
+    chip.textContent = txt;
+    info.append(chip);
+  }
+
   $<HTMLSelectElement>("row-mode").value = p.rowMode;
   $<HTMLInputElement>("relax").value = String(p.relax);
   $("relax-val").textContent = p.relax <= 0.15 ? "tight" : p.relax >= 0.85 ? "stretched" : "relaxed";
   $<HTMLSelectElement>("size-mode").value = sizeMode;
+  document.querySelectorAll<HTMLButtonElement>("#size-mode-seg [data-size-mode]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.sizeMode === sizeMode);
+  });
+
   const w = $<HTMLInputElement>("size-w"), h = $<HTMLInputElement>("size-h");
   if (sizeMode === "rings") {
     w.value = String(p.cols);
     h.value = String(p.rows);
+    w.step = "1";
+    h.step = "1";
   } else {
     const { widthMm, heightMm } = patternStats(p, l);
     w.value = (widthMm / MM_PER[sizeMode]).toFixed(1);
     h.value = (heightMm / MM_PER[sizeMode]).toFixed(1);
+    w.step = "0.1";
+    h.step = "0.1";
   }
 }
 
-async function apply(change: { ringSize?: string; relax?: number; rowMode?: RowMode; w?: number; h?: number }): Promise<void> {
+async function apply(change: { ringSize?: string; relax?: number; rowMode?: RowMode; w?: number; h?: number; forceRings?: boolean }): Promise<void> {
   let p = current();
   const prevL = layout();
   const prev = prevL ? patternStats(p, prevL) : null;
-  if (change.ringSize) p = changeRingSize(p,change.ringSize);
+  if (change.ringSize) p = changeRingSize(p, change.ringSize);
   if (change.relax !== undefined) p = { ...p, relax: change.relax };
   if (change.rowMode) p = resized(p, p.cols, p.rows, 0, change.rowMode);
   const l = pickLayout(await ensureLayouts(p.ringSizes[0]), p.relax);
   if (change.w !== undefined && change.h !== undefined) {
-    if (sizeMode === "rings") {
-      p = resized(p, Math.round(change.w), Math.round(change.h));
+    if (sizeMode === "rings" || change.forceRings) {
+      p = resized(p, Math.max(2, Math.round(change.w)), Math.max(2, Math.round(change.h)));
     } else {
       const g = gridForSize(change.w * MM_PER[sizeMode], change.h * MM_PER[sizeMode], p, l);
       p = resized(p, g.cols, g.rows);
     }
   } else if (sizeMode !== "rings" && prev && (change.ringSize || change.relax !== undefined)) {
-    // in physical-size mode, keep the finished size when ring size or tightness changes
     const g = gridForSize(prev.widthMm, prev.heightMm, p, l);
     p = resized(p, g.cols, g.rows);
   }
-  try { await setPattern(p); setStatus(""); } catch (error) { await ensureLayouts(current().ringSizes[0]); render(); setStatus(String(error)); }
+  try {
+    await setPattern(p);
+    setStatus("");
+  } catch (error) {
+    await ensureLayouts(current().ringSizes[0]);
+    render();
+    setStatus(error instanceof Error ? error.message : String(error), true);
+  }
 }
 
 export function initSheetPanel(): void {
@@ -59,21 +82,36 @@ export function initSheetPanel(): void {
   for (const s of RING_SIZES) {
     const o = document.createElement("option");
     o.value = ringSizeId(s);
-    o.textContent = `${ringSizeId(s)}  (AR ${aspectRatio(s).toFixed(1)})${kitRings[o.value] !== undefined ? " · kit" : ""}`;
+    o.textContent = `${ringSizeId(s)} (AR ${aspectRatio(s).toFixed(1)})${kitRings[o.value] !== undefined ? " · kit" : ""}`;
     sel.append(o);
   }
   sel.onchange = () => apply({ ringSize: sel.value });
   $<HTMLInputElement>("relax").onchange = (e) => apply({ relax: Number((e.target as HTMLInputElement).value) });
   $<HTMLSelectElement>("row-mode").onchange = (e) => apply({ rowMode: (e.target as HTMLSelectElement).value as RowMode });
-  $<HTMLSelectElement>("size-mode").onchange = (e) => {
-    sizeMode = (e.target as HTMLSelectElement).value as SizeMode;
+
+  const setSizeMode = (mode: SizeMode) => {
+    sizeMode = mode;
     render();
   };
+  $<HTMLSelectElement>("size-mode").onchange = (e) => setSizeMode((e.target as HTMLSelectElement).value as SizeMode);
+  document.querySelectorAll<HTMLButtonElement>("#size-mode-seg [data-size-mode]").forEach((btn) => {
+    btn.onclick = () => setSizeMode(btn.dataset.sizeMode as SizeMode);
+  });
+
   const onSize = () => {
     const w = Number($<HTMLInputElement>("size-w").value), h = Number($<HTMLInputElement>("size-h").value);
-    if (w > 0 && h > 0) apply({ w, h });
+    if (w >= 2 && h >= 2) apply({ w, h });
   };
   $<HTMLInputElement>("size-w").onchange = onSize;
   $<HTMLInputElement>("size-h").onchange = onSize;
+
+  document.querySelectorAll<HTMLButtonElement>("#size-presets [data-cols]").forEach((btn) => {
+    btn.onclick = () => {
+      const cols = Number(btn.dataset.cols), rows = Number(btn.dataset.rows);
+      sizeMode = "rings";
+      apply({ w: cols, h: rows, forceRings: true });
+    };
+  });
+
   onRefresh(render);
 }

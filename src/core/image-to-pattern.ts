@@ -1,9 +1,8 @@
-// Image → E4-1 inlay. Samples the image at each ring's real position (sx/sy spacing), maps to palette colors,
-// then optional dithering, cleanup and outline growth on the ring grid.
-import { hexToRgb, labDist2, nearest, rgbToLab, type Adjust, type Lab, type RGB } from "./color.ts";
-import { labelPixels, readRgb, removeThin, type LabelInput } from "./image-labels.ts";
+// Image → E4-1 inlay. Supports both weave-accurate physical mapping (sx/sy spacing) and exact 1:1 pixel-grid mapping.
+import { hexToRgb, labDist2, nearest, rgbToHex, rgbToLab, type Adjust, type Lab, type RGB } from "./color.ts";
+import { labelPixels, readAlpha, readRgb, removeThin, type KnockoutMode, type LabelInput, type TransparentMode } from "./image-labels.ts";
 import type { E41Layout } from "./e41-solver.ts";
-import { EMPTY, rowLength, type Pattern } from "./pattern.ts";
+import { EMPTY, rowLength, type PaletteColor, type Pattern } from "./pattern.ts";
 import { cleanupLone, cleanupSmallRegions, growOutlines } from "./pattern-cleanup.ts";
 
 export interface Pixels {
@@ -12,7 +11,10 @@ export interface Pixels {
   data: Uint8ClampedArray | number[]; // RGBA
 }
 
+export type MappingMode = "physical" | "grid";
+
 export interface ImageSettings {
+  mapping?: MappingMode; // "physical" (default, real sx/sy aspect) or "grid" (exact 1:1 cell-to-ring mapping)
   fit: "contain" | "cover" | "stretch";
   crop: { left: number; top: number; right: number; bottom: number }; // fraction trimmed from each side
   place: Placement | null; // pinned image position on the sheet; null = place by `fit` (relative to the sheet)
@@ -21,7 +23,9 @@ export interface ImageSettings {
   colorCount: number;
   allowed: number[]; // usable palette indices (empty = all)
   background: number; // palette index for empty areas and base metal
-  knockout: boolean; // pixels matching the image's corner color become background
+  knockout: boolean; // pixels matching the image's edge color become background
+  knockoutMode?: KnockoutMode; // "global" (default) or "edge" (flood-fill from border only)
+  transparent?: TransparentMode; // how transparent PNG pixels map ("white" default, "background", or "empty")
   sampling: "average" | "mode";
   detail: number; // mode sampling: weight of non-background colors (higher keeps thin lines)
   dither: "none" | "checker" | "diffusion"; // average sampling only
@@ -33,6 +37,7 @@ export interface ImageSettings {
 }
 
 export const DEFAULT_IMAGE_SETTINGS: ImageSettings = {
+  mapping: "physical",
   fit: "contain",
   crop: { left: 0, top: 0, right: 0, bottom: 0 },
   place: null,
@@ -42,6 +47,8 @@ export const DEFAULT_IMAGE_SETTINGS: ImageSettings = {
   allowed: [],
   background: 0,
   knockout: true,
+  knockoutMode: "edge",
+  transparent: "white",
   sampling: "mode",
   detail: 2,
   dither: "none",
@@ -62,7 +69,7 @@ export interface Placement {
 
 export interface CropBox { x0: number; y0: number; w: number; h: number }
 
-function cropBox(img: Pixels, s: ImageSettings): CropBox {
+export function cropBox(img: Pixels, s: ImageSettings): CropBox {
   const x0 = s.crop.left * img.width, y0 = s.crop.top * img.height;
   return { x0, y0, w: Math.max(1, img.width * (1 - s.crop.left - s.crop.right)), h: Math.max(1, img.height * (1 - s.crop.top - s.crop.bottom)) };
 }
@@ -80,6 +87,11 @@ function sheetExtent(p: Pattern, l: E41Layout): { W: number; H: number } {
 export function imagePlacement(img: Pixels, p: Pattern, l: E41Layout, s: ImageSettings): { crop: CropBox; kx: number; ky: number; ox: number; oy: number; W: number; H: number } {
   const crop = cropBox(img, s);
   const { W, H } = sheetExtent(p, l);
+  if (s.mapping === "grid" && !s.place) {
+    // In 1:1 grid mode, map cropped image cleanly onto the exact cols × rows grid span
+    const gridW = p.cols * l.sx, gridH = p.rows * l.sy;
+    return { crop, kx: gridW / crop.w, ky: gridH / crop.h, ox: 0, oy: 0, W: gridW, H: gridH };
+  }
   if (s.place) return { crop, kx: s.place.kx, ky: s.place.ky, ox: s.place.x + crop.x0 * s.place.kx, oy: s.place.y + crop.y0 * s.place.ky, W, H };
   let kx = W / crop.w, ky = H / crop.h;
   if (s.fit !== "stretch") kx = ky = s.fit === "contain" ? Math.min(kx, ky) : Math.max(kx, ky);
@@ -108,22 +120,232 @@ export function rowsForAspect(img: Pixels, s: ImageSettings, cols: number, l: E4
   return Math.max(2, Math.round((W * (c.h / c.w)) / l.sy));
 }
 
+export interface PixelArtInfo {
+  isPixelArt: boolean;
+  suggestedCols: number;
+  suggestedRows: number;
+  blockSize: number;
+  uniqueColors: number;
+}
+
+function gcd(a: number, b: number): number {
+  a = Math.abs(a); b = Math.abs(b);
+  while (b) { const t = b; b = a % b; a = t; }
+  return a;
+}
+
+/** Detect native pixel art (small dimensions) or integer-upscaled pixel art (uniform k×k squares). */
+export function detectPixelArt(img: Pixels): PixelArtInfo {
+  const { width: w, height: h, data } = img;
+  // Count unique quantized colors (sampled for speed on large images)
+  const step = Math.max(1, Math.floor(Math.max(w, h) / 160));
+  const colorSet = new Set<number>();
+  for (let y = 0; y < h; y += step) {
+    for (let x = 0; x < w; x += step) {
+      const i = (y * w + x) * 4;
+      if ((data[i + 3] ?? 255) < 128) continue;
+      const key = ((data[i] >> 3) << 10) | ((data[i + 1] >> 3) << 5) | (data[i + 2] >> 3);
+      colorSet.add(key);
+      if (colorSet.size > 64) break;
+    }
+    if (colorSet.size > 64) break;
+  }
+  const uniqueColors = colorSet.size;
+
+  // Case 1: Native pixel art (e.g., 16x16, 20x20, 32x32, 64x64, up to 128x128)
+  if (w <= 128 && h <= 128) {
+    return { isPixelArt: true, suggestedCols: w, suggestedRows: h, blockSize: 1, uniqueColors };
+  }
+
+  // Case 2: Integer-upscaled pixel art (e.g., 20x20 exported at 10x = 200x200 or 20x = 400x400)
+  const common = gcd(w, h);
+  if (common >= 2) {
+    // Test candidate block sizes (largest clean grid first, giving cols/rows between 4 and 128)
+    const candidates: number[] = [];
+    for (let k = 2; k <= common; k++) {
+      if (common % k === 0 && w / k <= 128 && h / k <= 128 && w / k >= 4 && h / k >= 4) {
+        candidates.push(k);
+      }
+    }
+    // Check from largest block size downwards
+    candidates.sort((a, b) => b - a);
+    for (const k of candidates) {
+      const cols = w / k, rows = h / k;
+      let checked = 0, uniform = 0;
+      const rStep = Math.max(1, Math.floor(rows / 24));
+      const cStep = Math.max(1, Math.floor(cols / 24));
+      for (let r = 0; r < rows; r += rStep) {
+        for (let c = 0; c < cols; c += cStep) {
+          checked++;
+          const cx = c * k + Math.floor(k / 2), cy = r * k + Math.floor(k / 2);
+          const ci = (cy * w + cx) * 4;
+          const cr = data[ci], cg = data[ci + 1], cb = data[ci + 2], ca = data[ci + 3] ?? 255;
+          // Compare 4 inset corners of the k×k block against its center
+          const pad = k >= 4 ? 1 : 0;
+          const pts = [
+            [c * k + pad, r * k + pad],
+            [(c + 1) * k - 1 - pad, r * k + pad],
+            [c * k + pad, (r + 1) * k - 1 - pad],
+            [(c + 1) * k - 1 - pad, (r + 1) * k - 1 - pad],
+          ];
+          let ok = true;
+          for (const [px, py] of pts) {
+            const pi = (py * w + px) * 4;
+            if (
+              Math.abs(data[pi] - cr) > 14 ||
+              Math.abs(data[pi + 1] - cg) > 14 ||
+              Math.abs(data[pi + 2] - cb) > 14 ||
+              Math.abs((data[pi + 3] ?? 255) - ca) > 30
+            ) {
+              ok = false;
+              break;
+            }
+          }
+          if (ok) uniform++;
+        }
+      }
+      if (checked > 0 && uniform / checked >= 0.94) {
+        return { isPixelArt: true, suggestedCols: cols, suggestedRows: rows, blockSize: k, uniqueColors };
+      }
+    }
+  }
+
+  return { isPixelArt: false, suggestedCols: w, suggestedRows: h, blockSize: 1, uniqueColors };
+}
+
+const NAMED_SWATCHES: { name: string; hex: string }[] = [
+  { name: "silver", hex: "#c9ccd1" },
+  { name: "white", hex: "#f4f4f2" },
+  { name: "black", hex: "#1a1a1e" },
+  { name: "gunmetal", hex: "#55595f" },
+  { name: "red", hex: "#c4161c" },
+  { name: "crimson", hex: "#8e1120" },
+  { name: "pink", hex: "#e66ca5" },
+  { name: "orange", hex: "#ec6a12" },
+  { name: "copper", hex: "#b86b3d" },
+  { name: "gold", hex: "#d9a72a" },
+  { name: "yellow", hex: "#f2c418" },
+  { name: "lime", hex: "#76c424" },
+  { name: "green", hex: "#1f9a3a" },
+  { name: "teal", hex: "#159a9c" },
+  { name: "sky", hex: "#4ba3e3" },
+  { name: "blue", hex: "#1f5fd1" },
+  { name: "navy", hex: "#1b2e6e" },
+  { name: "indigo", hex: "#3a2f9e" },
+  { name: "violet", hex: "#8a3fc2" },
+  { name: "brown", hex: "#6e4226" },
+  { name: "tan", hex: "#c7a27c" },
+];
+
+const NAMED_LAB = NAMED_SWATCHES.map((s) => ({ ...s, lab: rgbToLab(hexToRgb(s.hex)) }));
+
+function guessColorName(rgb: RGB, usedNames: Set<string>): string {
+  const lab = rgbToLab(rgb);
+  let best = NAMED_LAB[0].name, bestD = Infinity;
+  for (const s of NAMED_LAB) {
+    const d = labDist2(lab, s.lab);
+    if (d < bestD) { bestD = d; best = s.name; }
+  }
+  if (!usedNames.has(best)) { usedNames.add(best); return best; }
+  for (let n = 2; n < 64; n++) {
+    const candidate = `${best} ${n}`;
+    if (!usedNames.has(candidate)) { usedNames.add(candidate); return candidate; }
+  }
+  return rgbToHex(rgb);
+}
+
+/** Extract dominant distinct colors from an image as a ready-to-use PaletteColor array (most frequent first). */
+export function extractPaletteFromPixels(img: Pixels, maxColors = 8, crop?: CropBox): PaletteColor[] {
+  const box = crop ?? { x0: 0, y0: 0, w: img.width, h: img.height };
+  const step = Math.max(1, Math.floor(Math.max(box.w, box.h) / 160));
+  const buckets = new Map<number, { count: number; r: number; g: number; b: number }>();
+  for (let y = Math.floor(box.y0); y < Math.min(img.height, Math.ceil(box.y0 + box.h)); y += step) {
+    for (let x = Math.floor(box.x0); x < Math.min(img.width, Math.ceil(box.x0 + box.w)); x += step) {
+      const i = (y * img.width + x) * 4;
+      if ((img.data[i + 3] ?? 255) < 128) continue;
+      const r = img.data[i], g = img.data[i + 1], b = img.data[i + 2];
+      const key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+      const entry = buckets.get(key) ?? { count: 0, r: 0, g: 0, b: 0 };
+      entry.count++; entry.r += r; entry.g += g; entry.b += b;
+      buckets.set(key, entry);
+    }
+  }
+  if (!buckets.size) return [{ name: "silver", hex: "#c9ccd1" }];
+
+  // Sort buckets by frequency and merge very close colors in OKLab
+  const sorted = [...buckets.values()]
+    .map((e) => {
+      const rgb: RGB = [e.r / e.count, e.g / e.count, e.b / e.count];
+      return { count: e.count, rgb, lab: rgbToLab(rgb) };
+    })
+    .sort((a, b) => b.count - a.count);
+
+  const clusters: { count: number; rgb: RGB; lab: Lab }[] = [];
+  const mergeThreshold = 0.045 ** 2;
+  for (const item of sorted) {
+    let merged = false;
+    for (const c of clusters) {
+      if (labDist2(item.lab, c.lab) < mergeThreshold) {
+        const total = c.count + item.count;
+        c.rgb = [
+          (c.rgb[0] * c.count + item.rgb[0] * item.count) / total,
+          (c.rgb[1] * c.count + item.rgb[1] * item.count) / total,
+          (c.rgb[2] * c.count + item.rgb[2] * item.count) / total,
+        ];
+        c.lab = rgbToLab(c.rgb);
+        c.count = total;
+        merged = true;
+        break;
+      }
+    }
+    if (!merged) clusters.push({ ...item });
+  }
+
+  // If more clusters than maxColors, greedily pick the most frequent + perceptually distinct ones
+  const picked: typeof clusters = [];
+  if (clusters.length <= maxColors) {
+    picked.push(...clusters);
+  } else {
+    picked.push(clusters[0]); // dominant color (often background)
+    const remaining = clusters.slice(1);
+    while (picked.length < maxColors && remaining.length) {
+      let bestIdx = 0, bestScore = -1;
+      for (let i = 0; i < remaining.length; i++) {
+        let minDist = Infinity;
+        for (const p of picked) minDist = Math.min(minDist, Math.sqrt(labDist2(remaining[i].lab, p.lab)));
+        const score = minDist * Math.pow(remaining[i].count, 0.35);
+        if (score > bestScore) { bestScore = score; bestIdx = i; }
+      }
+      picked.push(remaining.splice(bestIdx, 1)[0]);
+    }
+    picked.sort((a, b) => b.count - a.count);
+  }
+
+  const usedNames = new Set<string>();
+  return picked.map((c) => ({
+    name: guessColorName(c.rgb, usedNames),
+    hex: rgbToHex(c.rgb),
+  }));
+}
+
 export function imageToPattern(img: Pixels, base: Pattern, l: E41Layout, s: ImageSettings): Pattern {
   const allowed = (s.allowed.length ? s.allowed : base.palette.map((_, i) => i)).filter((i) => i < base.palette.length);
   if (!allowed.includes(s.background)) allowed.unshift(s.background);
   const { crop, kx, ky, ox, oy } = imagePlacement(img, base, l, s);
+  const knockoutMode = s.knockoutMode ?? "global";
+  const transparent = s.transparent ?? "white";
   // explicit fields: ImageData exposes width/height/data as getters, which object spread drops
   const input: LabelInput = { width: img.width, height: img.height, data: img.data, crop, adjust: s.adjust };
 
   // 1. label every pixel with a palette color; auto mode keeps the N most used
   let use = allowed;
-  let map = labelPixels(input, base.palette, use, s.background, s.knockout);
+  let map = labelPixels(input, base.palette, use, s.background, s.knockout, knockoutMode, transparent);
   if (s.colorMode === "auto") {
     const usage = new Map<number, number>();
-    for (const v of map.labels) usage.set(v, (usage.get(v) ?? 0) + 1);
+    for (const v of map.labels) if (v !== EMPTY) usage.set(v, (usage.get(v) ?? 0) + 1);
     const ranked = [...usage.entries()].sort((a, b) => b[1] - a[1]).map(([i]) => i).filter((i) => i !== s.background);
     use = [s.background, ...ranked.slice(0, Math.max(0, s.colorCount - 1))];
-    map = labelPixels(input, base.palette, use, s.background, s.knockout);
+    map = labelPixels(input, base.palette, use, s.background, s.knockout, knockoutMode, transparent);
   }
   // 2. drop lines thinner than `thinLines` rings (they break into dashes at ring scale)
   //    with outlines set, the lines become base metal so the outlines regrow around every shape, not just the silhouette
@@ -132,46 +354,108 @@ export function imageToPattern(img: Pixels, base: Pattern, l: E41Layout, s: Imag
   const palLab = base.palette.map((c) => rgbToLab(hexToRgb(c.hex)));
   const useLab = use.map((i) => palLab[i]);
   const bgRgb = hexToRgb(base.palette[s.background].hex);
-  const labelAt = (sheetX: number, sheetY: number): number => {
-    const x = Math.floor((sheetX - ox) / kx), y = Math.floor((sheetY - oy) / ky);
-    return x < 0 || y < 0 || x >= map.w || y >= map.h ? -1 : map.labels[y * map.w + x];
-  };
-  const rgbAt = (sheetX: number, sheetY: number): RGB => {
-    const x = Math.floor((sheetX - ox) / kx), y = Math.floor((sheetY - oy) / ky);
-    const label = x < 0 || y < 0 || x >= map.w || y >= map.h ? -1 : map.labels[y * map.w + x];
-    if (label === -1 || label === s.background) return bgRgb;
-    return readRgb(input, Math.min(img.width - 1, Math.floor(crop.x0 + x)), Math.min(img.height - 1, Math.floor(crop.y0 + y)));
-  };
 
-  // 3. sample each ring's cell at its real position
-  const n = Math.min(8, Math.max(2, Math.ceil(l.sx / kx)));
-  const points = (r: number, col: number): [number, number][] => {
-    const cx = col * l.sx + (r % 2) * (l.sx / 2) + l.sx / 2, cy = r * l.sy + l.sy / 2;
-    const out: [number, number][] = [];
-    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) out.push([cx + ((i + 0.5) / n - 0.5) * l.sx, cy + ((j + 0.5) / n - 0.5) * l.sy]);
-    return out;
-  };
   const rings = base.rings.slice();
   const idx = (r: number, col: number) => r * base.cols + col;
+  const isGrid = s.mapping === "grid";
 
+  // Helper to read map label and RGB by crop pixel coords (px, py)
+  const labelAtPx = (px: number, py: number): number => {
+    const x = Math.floor(px), y = Math.floor(py);
+    if (x < 0 || y < 0 || x >= map.w || y >= map.h) return -2; // out of bounds
+    return map.labels[y * map.w + x];
+  };
+  const rgbAtPx = (px: number, py: number): { rgb: RGB; empty: boolean } => {
+    const x = Math.floor(px), y = Math.floor(py);
+    if (x < 0 || y < 0 || x >= map.w || y >= map.h) return { rgb: bgRgb, empty: false };
+    const label = map.labels[y * map.w + x];
+    if (label === EMPTY) return { rgb: bgRgb, empty: true };
+    if (label === s.background && s.knockout) return { rgb: bgRgb, empty: false };
+    const sx = Math.min(img.width - 1, Math.floor(crop.x0 + x));
+    const sy = Math.min(img.height - 1, Math.floor(crop.y0 + y));
+    if (transparent === "background" && readAlpha(input, sx, sy) < 128) return { rgb: bgRgb, empty: false };
+    return { rgb: readRgb(input, sx, sy), empty: false };
+  };
+
+  // Sample coordinates in crop pixel space for ring (r, col)
+  let cellSamples: (r: number, col: number) => [number, number][];
+  if (isGrid) {
+    // Direct 1:1 grid mapping: ring (r, col) maps strictly to cell [col/cols .. (col+1)/cols] × [r/rows .. (r+1)/rows]
+    const cellW = map.w / base.cols, cellH = map.h / base.rows;
+    const nx = cellW < 1.5 ? 1 : Math.min(5, Math.max(1, Math.floor(cellW)));
+    const ny = cellH < 1.5 ? 1 : Math.min(5, Math.max(1, Math.floor(cellH)));
+    cellSamples = (r: number, col: number) => {
+      const xStart = (col / base.cols) * map.w;
+      const yStart = (r / base.rows) * map.h;
+      if (nx === 1 && ny === 1) {
+        return [[xStart + cellW * 0.5, yStart + cellH * 0.5]];
+      }
+      // Sample strictly inside the cell (inset 15% from cell edges so upscaled pixel art never bleeds across grid lines)
+      const out: [number, number][] = [];
+      for (let i = 0; i < nx; i++) {
+        const fx = 0.15 + ((i + 0.5) / nx) * 0.7;
+        for (let j = 0; j < ny; j++) {
+          const fy = 0.15 + ((j + 0.5) / ny) * 0.7;
+          out.push([xStart + fx * cellW, yStart + fy * cellH]);
+        }
+      }
+      return out;
+    };
+  } else {
+    // Physical E4-1 weave mapping: sample each ring's cell at its real physical position (sx/sy + odd-row half shift)
+    const n = Math.min(8, Math.max(2, Math.ceil(l.sx / kx)));
+    cellSamples = (r: number, col: number) => {
+      const cx = col * l.sx + (r % 2) * (l.sx / 2) + l.sx / 2, cy = r * l.sy + l.sy / 2;
+      const out: [number, number][] = [];
+      for (let i = 0; i < n; i++) {
+        for (let j = 0; j < n; j++) {
+          const sheetX = cx + ((i + 0.5) / n - 0.5) * l.sx;
+          const sheetY = cy + ((j + 0.5) / n - 0.5) * l.sy;
+          out.push([(sheetX - ox) / kx, (sheetY - oy) / ky]);
+        }
+      }
+      return out;
+    };
+  }
+
+  // 3. sample each ring's cell
   if (s.sampling === "mode") {
+    const detailWeight = isGrid ? 1 : s.detail;
     for (let r = 0; r < base.rows; r++) for (let col = 0; col < rowLength(base, r); col++) {
       const score = new Map<number, number>();
-      for (const [x, y] of points(r, col)) {
-        const v = labelAt(x, y), label = v === -1 ? s.background : v;
-        score.set(label, (score.get(label) ?? 0) + (label === s.background ? 1 : s.detail));
+      for (const [px, py] of cellSamples(r, col)) {
+        const v = labelAtPx(px, py);
+        const label = v === -2 ? s.background : v;
+        const w = label === s.background || label === EMPTY ? 1 : detailWeight;
+        score.set(label, (score.get(label) ?? 0) + w);
       }
       rings[idx(r, col)] = [...score.entries()].sort((a, b) => b[1] - a[1])[0][0];
     }
   } else {
     const avg = new Map<number, Lab>();
+    const isEmpty = new Set<number>();
     for (let r = 0; r < base.rows; r++) for (let col = 0; col < rowLength(base, r); col++) {
-      const pts = points(r, col);
-      const sum = pts.reduce((a, [x, y]) => { const p = rgbAt(x, y); return [a[0] + p[0], a[1] + p[1], a[2] + p[2]]; }, [0, 0, 0]);
-      avg.set(idx(r, col), rgbToLab(sum.map((v) => v / pts.length) as RGB));
+      const pts = cellSamples(r, col);
+      let emptyCount = 0;
+      const sum: RGB = [0, 0, 0];
+      let opaqueCount = 0;
+      for (const [px, py] of pts) {
+        const res = rgbAtPx(px, py);
+        if (res.empty) { emptyCount++; continue; }
+        opaqueCount++;
+        sum[0] += res.rgb[0]; sum[1] += res.rgb[1]; sum[2] += res.rgb[2];
+      }
+      if (emptyCount > pts.length / 2) {
+        isEmpty.add(idx(r, col));
+      } else {
+        const denom = Math.max(1, opaqueCount);
+        avg.set(idx(r, col), rgbToLab([sum[0] / denom, sum[1] / denom, sum[2] / denom]));
+      }
     }
     for (let r = 0; r < base.rows; r++) for (let col = 0; col < rowLength(base, r); col++) {
-      const i = idx(r, col), v = avg.get(i)!;
+      const i = idx(r, col);
+      if (isEmpty.has(i)) { rings[i] = EMPTY; continue; }
+      const v = avg.get(i)!;
       let k = nearest(v, useLab);
       if (s.dither === "checker" && useLab.length > 1) {
         const second = nearest(v, useLab.map((x, j) => (j === k ? ([1e9, 1e9, 1e9] as Lab) : x)));
@@ -195,5 +479,9 @@ export function imageToPattern(img: Pixels, base: Pattern, l: E41Layout, s: Imag
   if (s.removeLone) out = cleanupLone(out);
   if (s.minRegion > 1) out = cleanupSmallRegions(out, s.minRegion);
   if (s.outlines.length) out = growOutlines(out, s.outlineInto >= 0 ? [s.background, s.outlineInto] : [s.background], s.outlines);
-  return { ...out, rings: out.rings.map((v, i) => (base.rings[i] === EMPTY ? EMPTY : v)) };
+  // Preserve manually cut-out gaps in base pattern only when not explicitly creating gaps from transparent image pixels
+  return {
+    ...out,
+    rings: out.rings.map((v, i) => (base.rings[i] === EMPTY && transparent !== "empty" ? EMPTY : v)),
+  };
 }

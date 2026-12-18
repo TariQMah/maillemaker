@@ -1,8 +1,12 @@
 // Per-pixel palette labels for the cropped image, background knock-out, and thin-line removal.
 import { adjustRgb, hexToRgb, labDist2, nearest, rgbToLab, type Adjust, type Lab, type RGB } from "./color.ts";
+import { EMPTY } from "./pattern.ts";
+
+export type KnockoutMode = "global" | "edge";
+export type TransparentMode = "white" | "background" | "empty";
 
 export interface LabelMap {
-  labels: Int16Array; // palette index per crop pixel
+  labels: Int16Array; // palette index (or EMPTY = -1) per crop pixel
   w: number;
   h: number;
 }
@@ -15,8 +19,12 @@ export interface LabelInput {
   adjust: Adjust;
 }
 
+export function readAlpha(img: LabelInput, ix: number, iy: number): number {
+  return img.data[(iy * img.width + ix) * 4 + 3] ?? 255;
+}
+
 export function readRgb(img: LabelInput, ix: number, iy: number): RGB {
-  const i = (iy * img.width + ix) * 4, a = img.data[i + 3] / 255;
+  const i = (iy * img.width + ix) * 4, a = (img.data[i + 3] ?? 255) / 255;
   // flatten transparency onto white
   const rgb: RGB = [img.data[i] * a + 255 * (1 - a), img.data[i + 1] * a + 255 * (1 - a), img.data[i + 2] * a + 255 * (1 - a)];
   return adjustRgb(rgb, img.adjust);
@@ -40,18 +48,27 @@ export function edgeColor(img: LabelInput): RGB {
   return top.sum.map((v) => v / top.n) as RGB;
 }
 
-/** Bounding box (fractions trimmed from each side) of pixels that differ from the image's edge color. */
+/** Bounding box (fractions trimmed from each side) of pixels that differ from the image's edge color or are opaque. */
 export function contentCrop(img: LabelInput): { left: number; top: number; right: number; bottom: number } {
   const bg = rgbToLab(edgeColor(img));
+  const step = Math.max(img.width, img.height) <= 256 ? 1 : 2;
+  let hasTransparentEdge = false;
+  for (let x = 0; x < img.width; x += step) {
+    if (readAlpha(img, x, 0) < 128 || readAlpha(img, x, img.height - 1) < 128) { hasTransparentEdge = true; break; }
+  }
   let x0 = img.width, y0 = img.height, x1 = -1, y1 = -1;
-  for (let y = 0; y < img.height; y += 2) {
-    for (let x = 0; x < img.width; x += 2) {
-      if (labDist2(rgbToLab(readRgb(img, x, y)), bg) < 0.08 ** 2) continue;
+  for (let y = 0; y < img.height; y += step) {
+    for (let x = 0; x < img.width; x += step) {
+      if (hasTransparentEdge) {
+        if (readAlpha(img, x, y) < 128) continue;
+      } else if (labDist2(rgbToLab(readRgb(img, x, y)), bg) < 0.08 ** 2) {
+        continue;
+      }
       x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
     }
   }
   if (x1 < 0) return { left: 0, top: 0, right: 0, bottom: 0 };
-  const pad = 2;
+  const pad = Math.max(img.width, img.height) <= 64 ? 0 : 2;
   return {
     left: Math.max(0, x0 - pad) / img.width,
     top: Math.max(0, y0 - pad) / img.height,
@@ -61,26 +78,83 @@ export function contentCrop(img: LabelInput): { left: number; top: number; right
 }
 
 /** Label every crop pixel with the nearest of `use` palette colors; knocked-out pixels get `background`. */
-export function labelPixels(img: LabelInput, palette: { hex: string }[], use: number[], background: number, knockout: boolean): LabelMap {
+export function labelPixels(
+  img: LabelInput,
+  palette: { hex: string }[],
+  use: number[],
+  background: number,
+  knockout: boolean,
+  knockoutMode: KnockoutMode = "global",
+  transparent: TransparentMode = "white",
+): LabelMap {
   const { x0, y0, w, h } = img.crop;
   const W = Math.max(1, Math.floor(w)), H = Math.max(1, Math.floor(h));
   const useLab = use.map((i) => rgbToLab(hexToRgb(palette[i].hex)));
   const bgLab = knockout ? rgbToLab(edgeColor(img)) : null;
   const cache = new Map<number, number>();
   const labels = new Int16Array(W * H);
+  const bgMatch = knockout && knockoutMode === "edge" ? new Uint8Array(W * H) : null;
+
   for (let y = 0; y < H; y++) {
+    const sy = Math.min(img.height - 1, Math.floor(y0 + y));
     for (let x = 0; x < W; x++) {
-      const p = readRgb(img, Math.min(img.width - 1, Math.floor(x0 + x)), Math.min(img.height - 1, Math.floor(y0 + y)));
-      const key = ((p[0] >> 2) << 12) | ((p[1] >> 2) << 6) | (p[2] >> 2);
-      let label = cache.get(key);
-      if (label === undefined) {
-        const lab: Lab = rgbToLab(p);
-        label = bgLab && labDist2(lab, bgLab) < 0.08 ** 2 ? background : use[nearest(lab, useLab)];
-        cache.set(key, label);
+      const sx = Math.min(img.width - 1, Math.floor(x0 + x));
+      const idx = y * W + x;
+      const alpha = readAlpha(img, sx, sy);
+      if (alpha < 128 && transparent !== "white") {
+        labels[idx] = transparent === "empty" ? EMPTY : background;
+        if (bgMatch) bgMatch[idx] = 1;
+        continue;
       }
-      labels[y * W + x] = label;
+      const p = readRgb(img, sx, sy);
+      const key = ((p[0] >> 2) << 12) | ((p[1] >> 2) << 6) | (p[2] >> 2);
+      if (bgMatch) {
+        const lab = rgbToLab(p);
+        if (bgLab && labDist2(lab, bgLab) < 0.08 ** 2) bgMatch[idx] = 1;
+        let label = cache.get(key);
+        if (label === undefined) {
+          label = use[nearest(lab, useLab)];
+          cache.set(key, label);
+        }
+        labels[idx] = label;
+      } else {
+        let label = cache.get(key);
+        if (label === undefined) {
+          const lab: Lab = rgbToLab(p);
+          label = bgLab && labDist2(lab, bgLab) < 0.08 ** 2 ? background : use[nearest(lab, useLab)];
+          cache.set(key, label);
+        }
+        labels[idx] = label;
+      }
     }
   }
+
+  // Edge flood-fill knockout: only knock out background pixels connected to the image border,
+  // preserving matching colors (like white eyes/highlights) enclosed inside the artwork.
+  if (bgMatch) {
+    const visited = new Uint8Array(W * H);
+    const queue = new Int32Array(W * H);
+    let head = 0, tail = 0;
+    const seed = (x: number, y: number) => {
+      const i = y * W + x;
+      if (!visited[i] && bgMatch[i]) {
+        visited[i] = 1;
+        queue[tail++] = i;
+      }
+    };
+    for (let x = 0; x < W; x++) { seed(x, 0); seed(x, H - 1); }
+    for (let y = 0; y < H; y++) { seed(0, y); seed(W - 1, y); }
+    while (head < tail) {
+      const i = queue[head++];
+      if (labels[i] !== EMPTY) labels[i] = background;
+      const x = i % W, y = (i - x) / W;
+      if (x > 0 && !visited[i - 1] && bgMatch[i - 1]) { visited[i - 1] = 1; queue[tail++] = i - 1; }
+      if (x < W - 1 && !visited[i + 1] && bgMatch[i + 1]) { visited[i + 1] = 1; queue[tail++] = i + 1; }
+      if (y > 0 && !visited[i - W] && bgMatch[i - W]) { visited[i - W] = 1; queue[tail++] = i - W; }
+      if (y < H - 1 && !visited[i + W] && bgMatch[i + W]) { visited[i + W] = 1; queue[tail++] = i + W; }
+    }
+  }
+
   return { labels, w: W, h: H };
 }
 

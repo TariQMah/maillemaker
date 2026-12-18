@@ -8,7 +8,9 @@ import { findRingSize } from "../core/ring-sizes.ts";
 import { getLayouts } from "./layouts.ts";
 
 export type DraftName = "mine" | "claude";
-export type Tool = "brush" | "fill" | "pick" | "replace" | "pan" | "image";
+export type Tool = "brush" | "eraser" | "fill" | "pick" | "replace" | "pan" | "image";
+export type ViewMode = "3d" | "2d";
+export type BackdropMode = "dark" | "slate" | "light";
 
 export const state = {
   docs: { mine: createHistory(newPattern({ cols: 40, rows: 30, ringSize: '16 SWG 1/4"' })), claude: null } as Record<DraftName, History<Pattern> | null>,
@@ -16,8 +18,12 @@ export const state = {
   layouts: null as E41Layout[] | null,
   layoutsFor: "",
   tool: "brush" as Tool,
+  brushSize: 1,
   mirror: "off" as MirrorMode,
   color: 1,
+  viewMode: "3d" as ViewMode,
+  backdrop: "dark" as BackdropMode,
+  highlightedRow: null as number | null,
   ringsPerHour: undefined as number | undefined,
 };
 
@@ -34,8 +40,23 @@ export function layout(): E41Layout | null {
   return state.layouts ? pickLayout(state.layouts, current().relax) : null;
 }
 
-export function setStatus(text: string): void {
-  document.getElementById("status")!.textContent = text;
+let toastTimer = 0;
+export function setStatus(text: string, isError = false): void {
+  const el = document.getElementById("status");
+  if (el) el.textContent = text;
+  const toast = document.getElementById("toast");
+  if (!toast) return;
+  clearTimeout(toastTimer);
+  if (!text) {
+    toast.hidden = true;
+    return;
+  }
+  toast.textContent = text;
+  toast.classList.toggle("error", isError);
+  toast.hidden = false;
+  toastTimer = window.setTimeout(() => {
+    toast.hidden = true;
+  }, isError ? 4500 : 2400);
 }
 
 export async function ensureLayouts(sizeId: string): Promise<E41Layout[]> {
@@ -56,7 +77,7 @@ export async function refresh(): Promise<void> {
   try {
     await ensureLayouts(current().ringSizes[0]);
   } catch (e) {
-    setStatus(e instanceof Error ? e.message : String(e));
+    setStatus(e instanceof Error ? e.message : String(e), true);
     return;
   }
   if (state.color >= current().palette.length) state.color = 0;
@@ -71,9 +92,9 @@ export async function setPattern(next: Pattern, draft: DraftName = state.view, a
   if (shapeChanged && !allowLarger && !(document.getElementById("allow-larger") as HTMLInputElement).checked) {
     const layouts = await getLayouts(findRingSize(next.ringSizes[0]));
     if (!layouts.length) throw new Error("No modelled layout for this ring size.");
-    const bounds = sheetSizeMm(next,pickLayout(layouts,next.relax));
+    const bounds = sheetSizeMm(next, pickLayout(layouts, next.relax));
     if (bounds.widthMm > 381 || bounds.heightMm > 381) {
-      throw new Error("Estimated sheet exceeds 15 × 15 in. Enable larger sheets to use this size.");
+      throw new Error("Estimated sheet exceeds 15 × 15 in. Enable larger sheets in the Sheet tab to use this size.");
     }
   }
 
@@ -112,5 +133,6 @@ export function undoRedo(isRedo: boolean): Promise<void> {
 export function resetDocs(p: Pattern): Promise<void> {
   state.docs = { mine: createHistory(p), claude: null };
   state.view = "mine";
+  state.highlightedRow = null;
   return refresh();
 }

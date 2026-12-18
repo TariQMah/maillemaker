@@ -76,9 +76,11 @@ export function initInlayPanel() {
     } catch(e){showError(e);} finally {button.disabled=false;}
   };
   const kit=get("kit-stock-list");
-  for(const [size,count] of Object.entries(kitRings)) {
-    const tr=document.createElement("tr");
-    tr.insertCell().textContent=size; tr.insertCell().textContent="≈"+count.toLocaleString(); kit.append(tr);
+  if(kit && !kit.children.length){
+    for(const [size,count] of Object.entries(kitRings)) {
+      const tr=document.createElement("tr");
+      tr.insertCell().textContent=size; tr.insertCell().textContent="≈"+count.toLocaleString(); kit.append(tr);
+    }
   }
   onRefresh(()=>{
     const p=current(), ref=get<HTMLImageElement>("inlay-reference");

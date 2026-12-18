@@ -68,3 +68,40 @@ export function lineBetween(a: { row: number; col: number }, b: { row: number; c
   }
   return out;
 }
+
+/** Ring slots within `radius - 1` link hops of `center` (radius 1 = single ring, 2 = 7-ring cluster, 3 = 19-ring cluster). */
+export function brushDisk(p: Pattern, center: { row: number; col: number }, radius: number): { row: number; col: number }[] {
+  if (!slotExists(p, center.row, center.col)) return [];
+  if (radius <= 1) return [center];
+  const maxHops = Math.min(4, Math.floor(radius) - 1);
+  const seen = new Set<number>([center.row * p.cols + center.col]);
+  let frontier: [number, number][] = [[center.row, center.col]];
+  const out: { row: number; col: number }[] = [center];
+  for (let hop = 0; hop < maxHops; hop++) {
+    const next: [number, number][] = [];
+    for (const [r, c] of frontier) {
+      for (const [nr, nc] of neighbors(p, r, c)) {
+        const key = nr * p.cols + nc;
+        if (!seen.has(key)) {
+          seen.add(key);
+          next.push([nr, nc]);
+          out.push({ row: nr, col: nc });
+        }
+      }
+    }
+    frontier = next;
+  }
+  return out;
+}
+
+/** Fill every existing (non-EMPTY) ring slot with `color`, or all slots when `includeEmpty` is true. */
+export function fillSheet(p: Pattern, color: number, includeEmpty = false): Pattern {
+  const rings = p.rings.slice();
+  for (let r = 0; r < p.rows; r++) {
+    for (let c = 0; c < rowLength(p, r); c++) {
+      const i = r * p.cols + c;
+      if (includeEmpty || rings[i] !== -1) rings[i] = color;
+    }
+  }
+  return { ...p, rings };
+}
