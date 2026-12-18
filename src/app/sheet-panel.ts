@@ -13,7 +13,9 @@ let sizeMode: SizeMode = "rings";
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 function render(): void {
-  const p = current(), l = layout()!, s = findRingSize(p.ringSizes[0]);
+  const p = current(), l = layout();
+  if (!l) return;
+  const s = findRingSize(p.ringSizes[0]);
   $<HTMLSelectElement>("ring-size").value = p.ringSizes[0];
 
   const info = $("ring-info");

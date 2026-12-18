@@ -28,7 +28,10 @@ export function initViewportInput(preview: Preview, onSaveShortcut?: () => void)
   let spaceDown = false;
   let drag: { mode: "pan" | "brush" | "image"; x: number; y: number; start?: RingHit; last?: RingHit; working?: Pattern } | null = null;
 
-  const show = (p: Pattern) => preview.setPattern(p, layout()!, findRingSize(p.ringSizes[0]));
+  const show = (p: Pattern) => {
+    const l = layout();
+    if (l) preview.setPattern(p, l, findRingSize(p.ringSizes[0]));
+  };
 
   const activePaintColor = () => (state.tool === "eraser" ? EMPTY : state.color);
 
@@ -92,7 +95,7 @@ export function initViewportInput(preview: Preview, onSaveShortcut?: () => void)
     handleEl.addEventListener("pointerdown", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      handleEl.setPointerCapture(e.pointerId);
+      try { handleEl.setPointerCapture(e.pointerId); } catch {}
       resizing = true;
     });
     handleEl.addEventListener("pointermove", (e) => {
@@ -162,7 +165,7 @@ export function initViewportInput(preview: Preview, onSaveShortcut?: () => void)
   });
 
   vp.addEventListener("pointerdown", (e) => {
-    vp.setPointerCapture(e.pointerId);
+    try { vp.setPointerCapture(e.pointerId); } catch {}
     if (e.pointerType === "touch") {
       if (touches.size === 0) {
         gestureStartTime = performance.now();

@@ -15,7 +15,10 @@ export const imageHooks = {
 };
 
 function download(name: string, href: string): void {
-  Object.assign(document.createElement("a"), { href, download: name }).click();
+  const a = Object.assign(document.createElement("a"), { href, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
 }
 
 function downloadText(name: string, text: string, type = "text/plain"): void {
@@ -82,7 +85,7 @@ export function saveProjectFile(): void {
   setStatus("Saved project file");
 }
 
-export function initFiles(preview: Preview): void {
+export function initFiles(preview: Preview, onCloseDrawers?: () => void): void {
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
   // Dialog close helpers
@@ -101,6 +104,7 @@ export function initFiles(preview: Preview): void {
   const newRows = $<HTMLInputElement>("new-rows");
 
   $("btn-new").onclick = () => {
+    onCloseDrawers?.();
     const p = current("mine");
     newCols.value = String(p.cols);
     newRows.value = String(p.rows);
@@ -141,8 +145,8 @@ export function initFiles(preview: Preview): void {
   $("btn-save").onclick = saveProjectFile;
   $("btn-open").onclick = () => $("file-open").click();
   $("btn-new-mobile").onclick = () => $("btn-new").click();
-  $("btn-open-mobile").onclick = () => $("btn-open").click();
-  $("btn-save-mobile").onclick = saveProjectFile;
+  $("btn-open-mobile").onclick = () => { onCloseDrawers?.(); $("file-open").click(); };
+  $("btn-save-mobile").onclick = () => { onCloseDrawers?.(); saveProjectFile(); };
   $<HTMLInputElement>("file-open").onchange = async (e) => {
     const input = e.target as HTMLInputElement;
     const file = input.files?.[0];

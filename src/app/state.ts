@@ -13,7 +13,7 @@ export type ViewMode = "3d" | "2d";
 export type BackdropMode = "dark" | "slate" | "light";
 
 export const state = {
-  docs: { mine: createHistory(newPattern({ cols: 40, rows: 30, ringSize: '16 SWG 1/4"' })), claude: null } as Record<DraftName, History<Pattern> | null>,
+  docs: { mine: createHistory(newPattern({ cols: 20, rows: 20, ringSize: '16 SWG 1/4"' })), claude: null } as Record<DraftName, History<Pattern> | null>,
   view: "mine" as DraftName,
   layouts: null as E41Layout[] | null,
   layoutsFor: "",

@@ -210,30 +210,38 @@
 
       <div class="toolbar-wrap">
         <div class="toolbar" id="toolbar" role="toolbar" aria-label="Canvas tools">
+          <button type="button" id="toolbar-color-btn" class="toolbar-color-btn" title="Choose brush color (keys 1–9)">
+            <span class="dot toolbar-dot" id="toolbar-color-dot"></span>
+            <span id="toolbar-color-name">Black</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+
+          <span class="sep"></span>
+
           <div class="tool-group">
-            <button data-tool="brush" class="tool-btn active" title="Brush (B) — Hold Shift for straight line">
+            <button data-tool="brush" class="tool-btn active" title="Brush (B) — Paint rings. Hold Shift for straight line">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 2 4 4-10 10H8v-4L18 2Z"/><path d="M3 21c1.5-1.5 2-3.5 3.5-5"/></svg>
               <span>Brush</span>
             </button>
-            <button data-tool="eraser" class="tool-btn" title="Eraser / Cut-out gap (E)">
+            <button data-tool="eraser" class="tool-btn" title="Gap / Eraser (E) — Remove rings for cut-outs and shaped edges">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>
               <span>Gap</span>
             </button>
-            <button data-tool="fill" class="tool-btn" title="Flood Fill (F)">
+            <button data-tool="fill" class="tool-btn" title="Fill (F) — Fill a connected area with your active color">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 11-8-8-8.6 8.6a2 2 0 0 0 0 2.8l5.2 5.2c.8.8 2 .8 2.8 0L19 11Z"/><path d="m5 2 5 5"/><path d="M2 13h15"/><path d="M22 20a2 2 0 1 1-4 0c0-1.6 1.7-2.4 2-4 .3 1.6 2 2.4 2 4Z"/></svg>
               <span>Fill</span>
             </button>
-            <button data-tool="pick" class="tool-btn" title="Eyedropper (I)">
+            <button data-tool="pick" class="tool-btn" title="Eyedropper (I) — Tap any ring to pick its color">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>
               <span>Pick</span>
             </button>
-            <button data-tool="replace" class="tool-btn" title="Replace all rings of clicked color (R)">
+            <button data-tool="replace" class="tool-btn" title="Recolor all (R) — Tap any ring to turn EVERY ring of that color on the sheet into your active color">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5"/><path d="M8 3H3v5"/><path d="M21 3 14 10"/><path d="M3 3l7 7"/><path d="M16 21h5v-5"/><path d="M8 21H3v-5"/><path d="m21 21-7-7"/><path d="m3 21 7-7"/></svg>
-              <span>Swap</span>
+              <span>Recolor</span>
             </button>
-            <button data-tool="pan" class="tool-btn" title="Pan view (H or hold Space)">
+            <button data-tool="pan" class="tool-btn" title="Move view (H or hold Space) — Drag to slide the canvas around without painting">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.8-5.9-2.4L3.3 16a2 2 0 0 1 3-2.6L8 15"/></svg>
-              <span>Pan</span>
+              <span>Hand</span>
             </button>
             <button data-tool="image" id="tool-move-image" class="tool-btn" title="Move &amp; Resize Image (M) — Drag corners or pinch on iPad">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
@@ -270,6 +278,11 @@
             <button id="btn-view-mode" class="tool-btn" title="Switch between 3D metal rings and 2D flat grid (V)">3D</button>
             <button id="btn-backdrop" class="tool-btn icon-only" title="Cycle canvas backdrop brightness (helps see dark rings)" aria-label="Cycle backdrop">◐</button>
           </div>
+        </div>
+
+        <div class="toolbar-palette-popover" id="toolbar-palette-popover" hidden>
+          <div class="toolbar-popover-swatches" id="toolbar-popover-swatches"></div>
+          <button type="button" id="toolbar-popover-manage" class="ghost-btn small">Edit palette…</button>
         </div>
 
         <div class="image-transform-bar" id="image-transform-bar" hidden>
@@ -364,8 +377,8 @@
           <button type="button" class="template-card" data-tpl-cols="60" data-tpl-rows="40"><strong>60 × 40</strong><span>Large wall piece</span></button>
         </div>
         <div class="row2 spaced">
-          <label class="field">Columns (width)<input id="new-cols" type="number" min="2" max="200" value="40" required /></label>
-          <label class="field">Rows (height)<input id="new-rows" type="number" min="2" max="200" value="30" required /></label>
+          <label class="field">Columns (width)<input id="new-cols" type="number" min="2" max="200" value="20" required /></label>
+          <label class="field">Rows (height)<input id="new-rows" type="number" min="2" max="200" value="20" required /></label>
         </div>
         <div class="dialog-foot">
           <button type="button" id="btn-load-example" class="ghost-btn">Load lamb example</button>

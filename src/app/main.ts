@@ -82,7 +82,8 @@ registerImagePanelHooks({
 // Redraw the 3D view; re-fit only when the sheet's shape changes
 let lastShape = "";
 onRefresh(() => {
-  const p = current(), l = layout()!;
+  const p = current(), l = layout();
+  if (!l) return;
   const shape = `${p.cols}x${p.rows}|${p.rowMode}|${p.ringSizes[0]}|${p.relax}`;
   preview.setPattern(p, l, findRingSize(p.ringSizes[0]), shape !== lastShape);
   lastShape = shape;
@@ -92,11 +93,12 @@ onRefresh(() => {
 if (import.meta.env.DEV) initInlayPanel();
 else document.getElementById("inlay-details")!.hidden = true;
 
+// Initialize Image Panel before Viewport Input so overlay/transform hooks are ready
+initImagePanel(document.getElementById("image-section")!, preview);
 initSheetPanel();
 initSidePanels();
+initFiles(preview, closeDrawers);
 initViewportInput(preview, saveProjectFile);
-initFiles(preview);
-initImagePanel(document.getElementById("image-section")!, preview);
 if (!(await restoreAutosave())) await refresh();
 initAutosave();
 if (import.meta.env.DEV) connectBridge(preview);

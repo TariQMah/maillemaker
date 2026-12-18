@@ -9,14 +9,15 @@ export function getLayouts(size: RingSize): Promise<E41Layout[]> {
   const key = `${size.idMm}|${size.wireMm}`;
   const hit = memory.get(key);
   if (hit) return hit;
-  const stored = localStorage.getItem(STORAGE_PREFIX + key);
+  let stored: string | null = null;
+  try { stored = localStorage.getItem(STORAGE_PREFIX + key); } catch {}
   const job = stored
     ? Promise.resolve(JSON.parse(stored) as E41Layout[])
     : new Promise<E41Layout[]>((resolve, reject) => {
         const worker = new Worker(new URL("./solver-worker.ts", import.meta.url), { type: "module" });
         worker.onmessage = (e: MessageEvent<E41Layout[]>) => {
           worker.terminate();
-          localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(e.data));
+          try { localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(e.data)); } catch {}
           resolve(e.data);
         };
         worker.onerror = (e) => {

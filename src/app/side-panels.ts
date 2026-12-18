@@ -83,7 +83,7 @@ function syncActiveSwatchClasses(): void {
     const idx = Number(row.dataset.colorIndex);
     row.classList.toggle("active", idx === state.color);
   });
-  document.querySelectorAll<HTMLElement>("#quick-palette .quick-swatch").forEach((btn) => {
+  document.querySelectorAll<HTMLElement>("#quick-palette .quick-swatch, #toolbar-popover-swatches .quick-swatch").forEach((btn) => {
     const idx = Number(btn.dataset.colorIndex);
     btn.classList.toggle("active", idx === state.color);
   });
@@ -93,11 +93,16 @@ function renderBrush(): void {
   const c = current().palette[state.color];
   const isGap = state.color === EMPTY;
   const name = isGap ? "No ring (gap)" : c?.name || "Unnamed";
-  const chip = $("brush-color");
-  chip.classList.toggle("is-gap", isGap);
-  chip.style.background = isGap ? "" : c?.hex ?? "transparent";
-  chip.title = `Painting with ${name}`;
+  for (const id of ["brush-color", "toolbar-color-dot"]) {
+    const chip = document.getElementById(id);
+    if (!chip) continue;
+    chip.classList.toggle("is-gap", isGap);
+    chip.style.background = isGap ? "" : c?.hex ?? "transparent";
+    chip.title = `Painting with ${name}`;
+  }
   $("brush-name").textContent = name;
+  const tbName = document.getElementById("toolbar-color-name");
+  if (tbName) tbName.textContent = isGap ? "Gap" : name;
 }
 
 function paletteSignature(palette: PaletteColor[]): string {
@@ -106,34 +111,43 @@ function paletteSignature(palette: PaletteColor[]): string {
 
 function renderQuickPalette(): void {
   const p = current();
-  const dock = $("quick-palette");
-  dock.replaceChildren();
-  p.palette.forEach((c, i) => {
-    const shortcut = i < 9 ? ` (${i + 1})` : "";
-    const btn = el("button", {
-      type: "button",
-      className: "quick-swatch" + (i === state.color ? " active" : ""),
-      title: `${c.name}${shortcut}`,
+  const buildSwatches = (container: HTMLElement, closePopoverOnPick: boolean) => {
+    container.replaceChildren();
+    p.palette.forEach((c, i) => {
+      const shortcut = i < 9 ? ` (${i + 1})` : "";
+      const btn = el("button", {
+        type: "button",
+        className: "quick-swatch" + (i === state.color ? " active" : ""),
+        title: `${c.name}${shortcut}`,
+      });
+      btn.dataset.colorIndex = String(i);
+      btn.style.background = c.hex;
+      btn.setAttribute("aria-label", `Select ${c.name}`);
+      btn.onclick = () => {
+        selectColor(i, true);
+        if (closePopoverOnPick) closeToolbarColorPopover();
+      };
+      container.append(btn);
     });
-    btn.dataset.colorIndex = String(i);
-    btn.style.background = c.hex;
-    btn.setAttribute("aria-label", `Select ${c.name}`);
-    btn.onclick = () => selectColor(i, true);
-    dock.append(btn);
-  });
 
-  dock.append(el("span", { className: "quick-swatch-sep" }));
+    container.append(el("span", { className: "quick-swatch-sep" }));
 
-  const gapBtn = el("button", {
-    type: "button",
-    className: "quick-swatch gap" + (state.color === EMPTY ? " active" : ""),
-    title: "No ring / Gap (E)",
-  });
-  gapBtn.dataset.colorIndex = String(EMPTY);
-  gapBtn.setAttribute("aria-label", "No ring gap eraser");
-  gapBtn.onclick = () => selectColor(EMPTY, true);
-  dock.append(gapBtn);
+    const gapBtn = el("button", {
+      type: "button",
+      className: "quick-swatch gap" + (state.color === EMPTY ? " active" : ""),
+      title: "No ring / Gap (E)",
+    });
+    gapBtn.dataset.colorIndex = String(EMPTY);
+    gapBtn.setAttribute("aria-label", "No ring gap eraser");
+    gapBtn.onclick = () => {
+      selectColor(EMPTY, true);
+      if (closePopoverOnPick) closeToolbarColorPopover();
+    };
+    container.append(gapBtn);
+  };
 
+  const dock = $("quick-palette");
+  buildSwatches(dock, false);
   const addBtn = el("button", {
     type: "button",
     className: "quick-swatch-add",
@@ -142,6 +156,16 @@ function renderQuickPalette(): void {
   });
   addBtn.onclick = () => onOpenColorsTabCallback?.();
   dock.append(addBtn);
+
+  const popSwatches = document.getElementById("toolbar-popover-swatches");
+  if (popSwatches) buildSwatches(popSwatches, true);
+}
+
+function closeToolbarColorPopover(): void {
+  const pop = document.getElementById("toolbar-palette-popover");
+  const btn = document.getElementById("toolbar-color-btn");
+  if (pop) pop.hidden = true;
+  if (btn) btn.classList.remove("open");
 }
 
 function renderPalette(force = false): void {
@@ -186,9 +210,13 @@ function renderPalette(force = false): void {
     colorInput.oninput = () => {
       const hex = colorInput.value;
       selectBtn.style.background = hex;
-      const quick = document.querySelector<HTMLElement>(`#quick-palette .quick-swatch[data-color-index="${i}"]`);
-      if (quick) quick.style.background = hex;
-      if (state.color === i) $("brush-color").style.background = hex;
+      const quick = document.querySelectorAll<HTMLElement>(`#quick-palette .quick-swatch[data-color-index="${i}"], #toolbar-popover-swatches .quick-swatch[data-color-index="${i}"]`);
+      quick.forEach((q) => (q.style.background = hex));
+      if (state.color === i) {
+        $("brush-color").style.background = hex;
+        const tbDot = document.getElementById("toolbar-color-dot");
+        if (tbDot) tbDot.style.background = hex;
+      }
       if (previewRef && layout()) {
         const live = { ...current(), palette: current().palette.map((x, j) => (j === i ? { ...x, hex } : x)) };
         previewRef.setPattern(live, layout()!, findRingSize(live.ringSizes[0]));
@@ -409,6 +437,29 @@ export function initSidePanels(): void {
   renderPresetsTray();
   renderKitStock();
 
+  const tbColorBtn = document.getElementById("toolbar-color-btn");
+  const tbPop = document.getElementById("toolbar-palette-popover");
+  if (tbColorBtn && tbPop) {
+    tbColorBtn.onclick = (e) => {
+      e.stopPropagation();
+      const willOpen = Boolean(tbPop.hidden);
+      tbPop.hidden = !willOpen;
+      tbColorBtn.classList.toggle("open", willOpen);
+    };
+    document.addEventListener("pointerdown", (e) => {
+      if (!tbPop.hidden && !tbPop.contains(e.target as Node) && !tbColorBtn.contains(e.target as Node)) {
+        closeToolbarColorPopover();
+      }
+    });
+  }
+  const manageBtn = document.getElementById("toolbar-popover-manage");
+  if (manageBtn) {
+    manageBtn.onclick = () => {
+      closeToolbarColorPopover();
+      onOpenColorsTabCallback?.();
+    };
+  }
+
   $("btn-toggle-presets").onclick = () => {
     const tray = $("metal-presets");
     tray.hidden = !tray.hidden;
@@ -456,4 +507,7 @@ export function initSidePanels(): void {
   onRefresh(renderBrush);
   onRefresh(renderStats);
   onRefresh(renderDrafts);
+  // Render palette & brush immediately so colors are visible even while geometry solves
+  renderPalette(true);
+  renderBrush();
 }

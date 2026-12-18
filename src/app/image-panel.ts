@@ -26,8 +26,8 @@ let studioMode: StudioPreset = "artwork";
 let source: { dataUrl: string; img: HTMLImageElement; pixels: Pixels; hasAlpha: boolean; pixelArt: PixelArtInfo } | null = null;
 let converted = false;
 const overlay = { show: false, opacity: 0.45 };
-let section: HTMLElement;
-let preview: Preview;
+let section: HTMLElement | null = null;
+let preview: Preview | null = null;
 let onActivateMoveTool: (() => void) | null = null;
 let onOpenImageTab: (() => void) | null = null;
 
@@ -147,7 +147,7 @@ export function syncTransformOverlay(): void {
   const wrap = document.getElementById("transform-overlay");
   const box = document.getElementById("transform-box");
   const bar = document.getElementById("image-transform-bar");
-  if (!wrap || !box || !bar) return;
+  if (!wrap || !box || !bar || !preview) return;
 
   const active = state.tool === "image" && !!source && !!layout();
   wrap.hidden = !active;
@@ -173,6 +173,7 @@ export function syncTransformOverlay(): void {
 
 /** Tracing overlay: the cropped image placed exactly where the converter maps it. */
 export function updateOverlay(): void {
+  if (!preview) return;
   const l = layout();
   if (!source || !l) {
     preview.setOverlay(null);
@@ -572,6 +573,7 @@ function allowedList(p: Pattern): HTMLElement {
 }
 
 function render(): void {
+  if (!section) return;
   const p = current();
   const palOpts = p.palette.map((c, i): [string, string] => [String(i), c.name]);
   section.replaceChildren();
@@ -989,7 +991,7 @@ export function initImagePanel(container: HTMLElement, view: Preview): void {
       }
       lastPalAndShape = sig;
       render();
-    } else if (sig !== lastPalAndShape && !section.contains(document.activeElement)) {
+    } else if (sig !== lastPalAndShape && (!section || !section.contains(document.activeElement))) {
       lastPalAndShape = sig;
       render();
     } else {
