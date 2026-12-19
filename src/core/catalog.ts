@@ -257,8 +257,6 @@ export interface ShoppingLineItem {
   name: string;
   hex: string;
   metal: MetalId;
-  ringsNeeded: number;
-  ringsOnHand: number;
   ringsToBuy: number;
   offers: CatalogOffer[];
   selectedOffer: CatalogOffer | null;
@@ -286,7 +284,6 @@ export interface ShoppingPlan {
   lines: ShoppingLineItem[];
   bySupplier: SupplierOrderGroup[];
   unmatched: ShoppingLineItem[];
-  coveredByStock: ShoppingLineItem[];
   totalRingsToBuy: number;
   totalPacks: number;
   estimatedTotalUsd: number;
@@ -296,7 +293,7 @@ export interface ShoppingPlan {
 
 /**
  * Compute a non-blocking, multi-supplier shopping plan & cost estimate for the current pattern.
- * Respects user stock (only buys shortfall when stock is known) and optional spare % and per-color supplier/price overrides.
+ * Respects optional spare % and per-color supplier/price overrides.
  */
 export function buildShoppingPlan(
   p: Pattern,
@@ -317,9 +314,7 @@ export function buildShoppingPlan(
     const sw = p.palette[cc.index];
     if (!sw) continue;
     const metal = inferColorMetal(sw, defaultMetal);
-    const ringsNeeded = spare > 0 ? Math.ceil(cc.count * (1 + spare / 100)) : cc.count;
-    const ringsOnHand = cc.stock ?? 0;
-    const ringsToBuy = cc.stock !== undefined ? Math.max(0, ringsNeeded - cc.stock) : ringsNeeded;
+    const ringsToBuy = spare > 0 ? Math.ceil(cc.count * (1 + spare / 100)) : cc.count;
     const offers = offersForColor(sw, ringSize, defaultMetal);
 
     const prefSup = opts.preferredSuppliers?.[cc.index];
@@ -328,11 +323,11 @@ export function buildShoppingPlan(
       offers[0] ??
       null;
 
-    const packsNeeded = ringsToBuy === 0 ? 0 : selectedOffer ? Math.ceil(ringsToBuy / Math.max(1, selectedOffer.ringsPerPack)) : 0;
+    const packsNeeded = selectedOffer ? Math.ceil(ringsToBuy / Math.max(1, selectedOffer.ringsPerPack)) : 0;
     const override = opts.priceOverrides?.[cc.index];
     const unitPrice = override !== undefined && override >= 0 ? override : selectedOffer?.price ?? null;
     const currency: Currency = override !== undefined ? "USD" : selectedOffer?.currency ?? "USD";
-    const estimatedNativeCost = ringsToBuy === 0 ? 0 : unitPrice !== null && packsNeeded > 0 ? unitPrice * packsNeeded : null;
+    const estimatedNativeCost = unitPrice !== null && packsNeeded > 0 ? unitPrice * packsNeeded : null;
     const estimatedUsdCost = estimatedNativeCost !== null ? toUsd(estimatedNativeCost, currency) : null;
 
     lines.push({
@@ -340,8 +335,6 @@ export function buildShoppingPlan(
       name: sw.name,
       hex: sw.hex,
       metal,
-      ringsNeeded,
-      ringsOnHand,
       ringsToBuy,
       offers,
       selectedOffer,
@@ -355,17 +348,12 @@ export function buildShoppingPlan(
 
   const groupMap = new Map<string, SupplierOrderGroup>();
   const unmatched: ShoppingLineItem[] = [];
-  const coveredByStock: ShoppingLineItem[] = [];
   let totalRingsToBuy = 0;
   let totalPacks = 0;
   let estimatedTotalUsd = 0;
   let hasUnpricedItems = false;
 
   for (const line of lines) {
-    if (line.ringsToBuy === 0) {
-      coveredByStock.push(line);
-      continue;
-    }
     totalRingsToBuy += line.ringsToBuy;
     if (!line.selectedOffer) {
       unmatched.push(line);
@@ -412,7 +400,6 @@ export function buildShoppingPlan(
     lines,
     bySupplier,
     unmatched,
-    coveredByStock,
     totalRingsToBuy,
     totalPacks,
     estimatedTotalUsd,

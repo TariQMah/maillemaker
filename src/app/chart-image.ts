@@ -13,7 +13,8 @@ function contrastInk(hex: string): string {
 export function drawChart(p: Pattern, title: string, subtitle = "Weave direction: Row 1 at top, left → right · Dashed ○ = gap (no ring)"): HTMLCanvasElement {
   const cell = p.cols > 70 || p.rows > 70 ? 15 : 19;
   const margin = 48;
-  const topHeader = 56;
+  const subtitleLines = subtitle.split("\n");
+  const topHeader = 42 + 14 * subtitleLines.length;
   const legendRow = 24;
   const used = [...countRings(p).entries()].sort((a, b) => b[1] - a[1]);
   const gridW = (p.cols + 0.5) * cell;
@@ -32,7 +33,7 @@ export function drawChart(p: Pattern, title: string, subtitle = "Weave direction
   g.fillText(title, margin, 24);
   g.fillStyle = "#555555";
   g.font = "11px sans-serif";
-  g.fillText(subtitle, margin, 41);
+  subtitleLines.forEach((line, i) => g.fillText(line, margin, 41 + 14 * i));
 
   // Column markers every 5 rings
   g.font = "10px monospace";

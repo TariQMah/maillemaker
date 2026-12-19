@@ -10,7 +10,6 @@ import {
 import { patternStats } from "../src/core/counts.ts";
 import { solveE41 } from "../src/core/e41-solver.ts";
 import { expandSheet, rotatePattern } from "../src/core/edit.ts";
-import { inventoryFor } from "../src/core/inventory.ts";
 import { getMetal, isPreciousMetal, metalDensity } from "../src/core/metals.ts";
 import { EMPTY, newPattern, withRings } from "../src/core/pattern.ts";
 import { aspectRatio, e41FitLabel, findRingSize, RING_SIZES, ringMassGrams, ringSizeId } from "../src/core/ring-sizes.ts";
@@ -43,27 +42,6 @@ describe("Metrology & Supplier Catalog Accuracy", () => {
     expect(isPreciousMetal("gold-filled")).toBe(true);
     expect(isPreciousMetal("stainless-steel")).toBe(false);
     expect(getMetal("gold-filled").densityGcm3).toBeCloseTo(8.68, 2);
-  });
-
-  it("never leaks bare bright-aluminum kit stock onto anodized aluminum or copper 'Silver'", () => {
-    const bare = inventoryFor('16 SWG 1/4"', { name: "silver", hex: "#c9ccd1" });
-    expect(bare?.estimated).toBe(true);
-    expect(bare?.count).toBeGreaterThan(0);
-
-    const anodizedSilver = inventoryFor('16 SWG 1/4"', {
-      name: "Silver",
-      hex: "#c9ccd1",
-      metal: "anodized-aluminum",
-      catalogColor: "Silver",
-    });
-    expect(anodizedSilver).toBeUndefined();
-
-    const copperSilver = inventoryFor('16 SWG 1/4"', {
-      name: "Silver",
-      hex: "#c9ccd1",
-      metal: "copper",
-    });
-    expect(copperSilver).toBeUndefined();
   });
 
   it("never substitutes anodized aluminum offers when bright-aluminum is requested", () => {
@@ -123,8 +101,8 @@ describe("Metrology & Supplier Catalog Accuracy", () => {
       rows: 20,
       ringSize: '16 SWG 1/4"',
       palette: [
-        { name: "Bright Aluminum", hex: "#c9ccd1", metal: "bright-aluminum", catalogColor: "Bright Aluminum", stock: 0 },
-        { name: "Black", hex: "#161619", metal: "anodized-aluminum", catalogColor: "Black", stock: 0 },
+        { name: "Bright Aluminum", hex: "#c9ccd1", metal: "bright-aluminum", catalogColor: "Bright Aluminum" },
+        { name: "Black", hex: "#161619", metal: "anodized-aluminum", catalogColor: "Black" },
         { name: "Neon Imaginary", hex: "#12ff34" },
       ],
       background: 0,

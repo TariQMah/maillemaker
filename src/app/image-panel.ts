@@ -1,6 +1,6 @@
 // Image Studio: visual drag-to-crop + live ring-grid pixelation modal, smart detail size recommendations,
 // main-color extraction, and iPad-friendly tracing overlay move/resize controls.
-import { sheetSizeMm } from "../core/counts.ts";
+import { sizeRangeText } from "../core/counts.ts";
 import {
   cropBox,
   DEFAULT_IMAGE_SETTINGS,
@@ -433,8 +433,7 @@ function refreshImportRecommendations(): void {
   box.replaceChildren();
   for (const r of recs) {
     const tmp = { cols: r.cols, rows: r.rows, rowMode: cur.rowMode, ringSizes: cur.ringSizes } as Pattern;
-    const sz = sheetSizeMm(tmp, l);
-    const inches = `${(sz.widthMm / 25.4).toFixed(1)}×${(sz.heightMm / 25.4).toFixed(1)} in`;
+    const inches = sizeRangeText(tmp, state.layouts!, "in");
     const title = el("strong", {}, `${r.cols} × ${r.rows}`);
     if (r.recommended) title.append(el("span", { className: "rec-badge", textContent: "Best" }));
     const btn = el(

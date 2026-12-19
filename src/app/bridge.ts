@@ -1,7 +1,5 @@
 import { reviewInlay } from "./inlay-panel.ts";
 import { parseProjectFile } from "../core/project-file.ts";
-import { kitRings } from "../core/inventory.ts";
-import { changeRingSize } from "../core/inventory.ts";
 // Link from the local MCP server to this tab. Claude's tool calls arrive here as {id, method, params} and run on
 // Claude's draft, live in the open page, so the user can watch.
 import { pickLayout } from "../core/e41-solver.ts";
@@ -35,7 +33,7 @@ function summary() {
     spacingMm: { sx: +l.sx.toFixed(3), sy: +l.sy.toFixed(3) },
     totalRings: s.total,
     weightGrams: Math.round(s.weightGrams),
-    colors: s.colors.map((c) => ({ index: c.index, name: c.name, count: c.count, stock: c.stock, estimatedStock: c.estimatedStock, shortfall: c.stock === undefined ? null : c.shortfall })),
+    colors: s.colors.map((c) => ({ index: c.index, name: c.name, count: c.count })),
   };
 }
 
@@ -47,10 +45,6 @@ function score(): number | null {
 }
 
 const handlers: Record<string, (p: Params) => unknown> = {
-  inventory() {
-    const p = current("mine");
-    return { kit: kitRings, kitFinish: "unanodized bright aluminum; approximate original bag counts", ringSize:p.ringSizes[0], palette:p.palette };
-  },
   async reviewProject(o) {
     await reviewInlay(parseProjectFile(String(o.json)));
     return summary();
@@ -74,7 +68,7 @@ const handlers: Record<string, (p: Params) => unknown> = {
   async setSheet(o) {
     await onClaude();
     let p = current("claude");
-    if (typeof o.ringSize === "string") p = changeRingSize(p,ringSizeId(findRingSize(o.ringSize)));
+    if (typeof o.ringSize === "string") p = { ...p, ringSizes: [ringSizeId(findRingSize(o.ringSize))] };
     if (typeof o.relax === "number") p = { ...p, relax: o.relax };
     if (o.rowMode === "equal" || o.rowMode === "alternating") p = resized(p, p.cols, p.rows, 0, o.rowMode as RowMode);
     const l = pickLayout(await ensureLayouts(p.ringSizes[0]), p.relax);

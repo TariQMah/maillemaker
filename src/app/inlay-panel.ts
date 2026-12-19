@@ -1,5 +1,4 @@
 import compact from "../../tools/e41-inlay/profiles/compact.json";
-import { kitRings } from "../core/inventory.ts";
 import { parseProjectFile, type ProjectFile } from "../core/project-file.ts";
 import { findRingSize } from "../core/ring-sizes.ts";
 import { sheetSizeMm } from "../core/counts.ts";
@@ -10,15 +9,7 @@ const get = <T extends HTMLElement>(id: string) => document.getElementById(id) a
 export async function reviewInlay(project: ProjectFile, allowLarger = false) {
   const p = project.pattern;
   findRingSize(p.ringSizes[0]);
-  // Carry forward explicit balances only for the same size and finish.
-  const mine = current("mine");
-  const palette = p.palette.map(color => {
-    if (color.stock !== undefined) return color;
-    const match = mine.palette.find(c => c.name===color.name && c.hex===color.hex && c.material?.sku===color.material?.sku);
-    const balance = mine.ringSizes[0] === p.ringSizes[0] ? match?.stock : match?.stockBySize?.[p.ringSizes[0]];
-    return balance === undefined ? color : {...color,stock:balance};
-  });
-  await setPattern({...p, palette}, "claude", allowLarger);
+  await setPattern(p, "claude", allowLarger);
   setStatus("Draft ready for review");
 }
 
@@ -68,13 +59,6 @@ export function initInlayPanel() {
       feedback.textContent=body.selected.meets_threshold?"Draft generated. Check the smallest features.":"Draft generated. Some detail was lost within these limits.";
     } catch(e){showError(e);} finally {button.disabled=false;}
   };
-  const kit=get("kit-stock-list");
-  if(kit && !kit.children.length){
-    for(const [size,count] of Object.entries(kitRings)) {
-      const tr=document.createElement("tr");
-      tr.insertCell().textContent=size; tr.insertCell().textContent="≈"+count.toLocaleString(); kit.append(tr);
-    }
-  }
   onRefresh(()=>{
     const p=current(), ref=get<HTMLImageElement>("inlay-reference");
     ref.hidden=!p.referenceImage;

@@ -1,6 +1,7 @@
 {
   "name": "maillemaker",
   "private": true,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
     "dev": "tsx src/server/main.ts",

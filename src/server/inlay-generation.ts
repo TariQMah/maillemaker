@@ -55,7 +55,6 @@ const generate: Connect.NextHandleFunction = async (req, res, next) => {
       pitch_mm: [layout.sx,layout.sy], outer_extent_mm: [extentX,extentY],
       id_mm:size.idMm, wire_mm:size.wireMm, tilt_deg:layout.tilt*180/Math.PI,
       basis:"Calculated E4-1 layout; dimensions are estimates.",
-      on_hand:Object.fromEntries(input.palette.flatMap(c=>c.stock === undefined ? [] : [[c.name,c.stock]])),
       materials:Object.fromEntries(input.palette.filter(c=>c.material?.ringSize===input.ringSize).map(c=>[c.name,c.material])),
     };
     const columns = [...new Set([7,11,17,23,31,35,43,55,69,89,113,143,maxCols].filter(n=>n<=maxCols))];

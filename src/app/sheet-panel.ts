@@ -1,8 +1,7 @@
 import { checkPatternAvailability } from "../core/catalog.ts";
-import { changeRingSize, kitRings } from "../core/inventory.ts";
 // Sheet controls: ring size, default metal, color availability notes, grid size (rings / in / cm), expand edges, explicit resize strategy modal (MM-01), row mode, and 2D drape.
-import { gridForSize, patternStats } from "../core/counts.ts";
-import { layoutStretch2D } from "../core/e41-solver.ts";
+import { gridForSize, patternStats, sizeRangeText } from "../core/counts.ts";
+import { layoutStretch2D, type E41Layout } from "../core/e41-solver.ts";
 import { expandSheet } from "../core/edit.ts";
 import { METALS, type MetalId } from "../core/metals.ts";
 import { countTrimmedRings, EMPTY, resized, scaledPattern, type Pattern, type ResizeAnchor, type RowMode } from "../core/pattern.ts";
@@ -84,6 +83,7 @@ function render(): void {
     b.classList.toggle("active", b.dataset.sizeMode === sizeMode);
   });
 
+  $("size-target-note").hidden = sizeMode === "rings";
   const w = $<HTMLInputElement>("size-w"), h = $<HTMLInputElement>("size-h");
   if (sizeMode === "rings") {
     w.value = String(p.cols);
@@ -102,8 +102,10 @@ function render(): void {
 interface PendingResize {
   before: Pattern;
   beforeLayout: NonNullable<ReturnType<typeof layout>>;
+  beforeLayouts: E41Layout[];
   nextBase: Pattern; // ringSize / stretch / rowMode already applied, original grid dimensions
   nextLayout: NonNullable<ReturnType<typeof layout>>;
+  nextLayouts: E41Layout[];
   targetCols: number;
   targetRows: number;
   isRingSizeChange: boolean;
@@ -137,7 +139,7 @@ function openResizeDialog(req: PendingResize): void {
 
     const compare = $("resize-compare");
     compare.replaceChildren();
-    const mk = (heading: string, p: Pattern, st: ReturnType<typeof patternStats>) => {
+    const mk = (heading: string, p: Pattern, st: ReturnType<typeof patternStats>, layouts: E41Layout[]) => {
       const box = document.createElement("div");
       box.className = "resize-box";
       const h = document.createElement("strong");
@@ -148,11 +150,11 @@ function openResizeDialog(req: PendingResize): void {
         document.createElement("br"),
         `${p.cols} × ${p.rows} (${st.total.toLocaleString()} rings)`,
         document.createElement("br"),
-        `Est. ${(st.widthMm / 25.4).toFixed(1)} × ${(st.heightMm / 25.4).toFixed(1)} in · ${Math.round(st.weightGrams)} g`,
+        `Est. ${sizeRangeText(p, layouts, "in")} · ${Math.round(st.weightGrams)} g`,
       );
       return box;
     };
-    compare.append(mk("Before", req.before, beforeStats), mk("After", previewPat, afterStats));
+    compare.append(mk("Before", req.before, beforeStats, req.beforeLayouts), mk("After", previewPat, afterStats, req.nextLayouts));
     renderAvailBox(document.getElementById("resize-avail-note"), req.before, req.nextBase.ringSizes[0]);
 
     const warn = $("resize-trim-warn");
@@ -198,10 +200,11 @@ async function apply(change: {
   const before = current();
   const prevL = layout();
   if (!prevL) return;
+  const prevLayouts = state.layouts!;
   const prevStats = patternStats(before, prevL);
 
   let nextBase = before;
-  if (change.ringSize) nextBase = changeRingSize(nextBase, change.ringSize);
+  if (change.ringSize) nextBase = { ...nextBase, ringSizes: [change.ringSize] };
   if (change.stretchX !== undefined || change.stretchY !== undefined) {
     const curStretch = state.layouts ? layoutStretch2D(state.layouts, prevL) : { stretchX: 0.5, stretchY: 0.5 };
     nextBase = {
@@ -250,8 +253,10 @@ async function apply(change: {
     openResizeDialog({
       before,
       beforeLayout: prevL,
+      beforeLayouts: prevLayouts,
       nextBase,
       nextLayout: nextL,
+      nextLayouts: layouts,
       targetCols,
       targetRows,
       isRingSizeChange: Boolean(change.ringSize),
@@ -275,7 +280,7 @@ export function initSheetPanel(): void {
   for (const s of RING_SIZES) {
     const o = document.createElement("option");
     o.value = ringSizeId(s);
-    o.textContent = `${ringSizeId(s)} (AR ${aspectRatio(s).toFixed(1)} · ${e41FitLabel(s)})${kitRings[o.value] !== undefined ? " · kit" : ""}`;
+    o.textContent = `${ringSizeId(s)} (AR ${aspectRatio(s).toFixed(1)} · ${e41FitLabel(s)})`;
     sel.append(o);
   }
   sel.onchange = () => apply({ ringSize: sel.value });

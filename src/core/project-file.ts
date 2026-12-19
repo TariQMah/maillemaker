@@ -3,7 +3,6 @@ import { z } from "zod";
 import type { Pattern } from "./pattern.ts";
 
 export const colorSchema = z.object({
-  stockBySize: z.record(z.string(),z.number().int().nonnegative()).optional(),
   material: z.object({
     ringSize: z.string(), supplier: z.string(), sku: z.string(),
     url: z.url({ protocol: /^https?$/ }),
@@ -24,7 +23,6 @@ export const colorSchema = z.object({
   catalogColor: z.string().max(60).optional(),
   name: z.string().max(60),
   hex: z.string().regex(/^#[0-9a-fA-F]{6}$/),
-  stock: z.number().int().nonnegative().optional(),
 });
 
 export const patternSchema = z

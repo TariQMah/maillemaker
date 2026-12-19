@@ -9,9 +9,8 @@ import {
   SUPPLIER_CATALOG,
   type ShoppingPlan,
 } from "../core/catalog.ts";
-import { patternStats, rowChart, rowChartText } from "../core/counts.ts";
+import { patternStats, rowChart, rowChartText, sizeRangeText } from "../core/counts.ts";
 import { analyzeTopology, fillSheet } from "../core/edit.ts";
-import { kitRings } from "../core/inventory.ts";
 import { getMetal, isPreciousMetal, METALS, type MetalId } from "../core/metals.ts";
 import { EMPTY, type PaletteColor } from "../core/pattern.ts";
 import { findRingSize, RING_SIZES, ringSizeId } from "../core/ring-sizes.ts";
@@ -57,7 +56,7 @@ function updateColor(i: number, change: Partial<PaletteColor>): void {
         ? {
             ...x,
             ...change,
-            ...(isIdentityChange ? { material: undefined, stock: undefined, stockBySize: undefined, catalogColor: undefined, metal: undefined } : {}),
+            ...(isIdentityChange ? { material: undefined, catalogColor: undefined, metal: undefined } : {}),
           }
         : x,
     ),
@@ -98,7 +97,7 @@ function renderBrush(): void {
 }
 
 function paletteSignature(palette: PaletteColor[]): string {
-  return palette.map((c) => `${c.name}|${c.hex}|${c.stock ?? ""}|${c.metal ?? ""}|${c.catalogColor ?? ""}`).join(";");
+  return palette.map((c) => `${c.name}|${c.hex}|${c.metal ?? ""}|${c.catalogColor ?? ""}`).join(";");
 }
 
 function renderKnownColorsBrowser(): void {
@@ -276,20 +275,6 @@ function renderPalette(force = false): void {
       updateColor(i, { name: trimmed });
     };
 
-    const stock = el("input", {
-      type: "number",
-      min: "0",
-      placeholder: "—",
-      title: "Rings on hand for this ring size",
-      value: c.stock === undefined ? "" : String(c.stock),
-    });
-    stock.setAttribute("aria-label", `Stock count for ${c.name}`);
-    stock.onfocus = () => { if (state.color !== i) selectColor(i); };
-    stock.onchange = () => {
-      lastPaletteSig = "";
-      updateColor(i, { stock: stock.value === "" ? undefined : Math.max(0, Math.round(Number(stock.value))) });
-    };
-
     const colorInput = el("input", {
       type: "color",
       className: "swatch-color-input",
@@ -338,7 +323,7 @@ function renderPalette(force = false): void {
       }
     };
 
-    row.append(selectBtn, name, stock, colorInput, del);
+    row.append(selectBtn, name, colorInput, del);
     box.append(row);
   });
 
@@ -373,14 +358,15 @@ function renderStats(): void {
     ? `${(s.weightGrams / 31.1035).toFixed(2)} troy oz`
     : `${(s.weightGrams / 28.3495).toFixed(1)} oz`;
   addCard("Total Rings", s.total.toLocaleString(), `${p.cols} × ${p.rows} grid`);
-  addCard("Est. Size", `${(s.widthMm / 25.4).toFixed(1)} × ${(s.heightMm / 25.4).toFixed(1)} in`, `${(s.widthMm / 10).toFixed(1)} × ${(s.heightMm / 10).toFixed(1)} cm`);
+  const unbroken = (t: string) => t.replaceAll("–", "–\u2060").replace(/ (?=in|cm|×)/g, "\u00a0"); // wrap only after ×
+  addCard("Est. Size", unbroken(sizeRangeText(p, state.layouts!, "in")), unbroken(sizeRangeText(p, state.layouts!, "cm")));
   addCard("Est. Weight", `${Math.round(s.weightGrams)} g`, ozSub);
   addCard("Est. Time", s.hours === undefined ? "—" : `${s.hours.toFixed(1)} hrs`, s.hours === undefined ? "set speed below" : `@ ${state.ringsPerHour}/hr`);
 
   const weightNote = document.getElementById("weight-metal-note");
   if (weightNote) {
     const usedMetals = usedMetalIds.map((m) => getMetal(m).label);
-    weightNote.textContent = `Est. size & weight (${usedMetals.length ? usedMetals.join(", ") : getMetal(p.defaultMetal).label}).`;
+    weightNote.textContent = `Size runs from fully compressed to fully stretched. Weight is for ${usedMetals.length ? usedMetals.join(", ") : getMetal(p.defaultMetal).label}.`;
   }
 
   // Cut-out / Gap physical buildability topology check (MM-10)
@@ -409,7 +395,7 @@ function renderStats(): void {
   const table = $("counts") as HTMLTableElement;
   table.replaceChildren();
   const head = table.insertRow();
-  for (const t of ["Color", spare > 0 ? `Need (+${spare}%)` : "Rings", "Stock", "Status"]) head.append(el("th", { textContent: t }));
+  for (const t of ["Color", spare > 0 ? `Need (+${spare}%)` : "Rings"]) head.append(el("th", { textContent: t }));
   for (const c of s.colors) {
     const tr = table.insertRow();
     const dot = el("span", { className: "dot" });
@@ -422,18 +408,6 @@ function renderStats(): void {
     }
     const need = spare > 0 ? Math.ceil(c.count * (1 + spare / 100)) : c.count;
     tr.insertCell().textContent = need.toLocaleString();
-    tr.insertCell().textContent = c.stock === undefined ? "–" : (c.estimatedStock ? "≈" : "") + c.stock.toLocaleString();
-    const short = tr.insertCell();
-    const shortfall = c.stock === undefined ? 0 : Math.max(0, need - c.stock);
-    if (c.stock === undefined) {
-      short.textContent = "—";
-    } else if (shortfall > 0) {
-      short.textContent = `−${shortfall.toLocaleString()}`;
-      short.className = "short";
-    } else {
-      short.textContent = "OK";
-      short.className = "ok-cell";
-    }
   }
 
   $("rows").textContent = rowChartText(p);
@@ -475,12 +449,6 @@ function shoppingListText(plan: ShoppingPlan): string {
     }
     lines.push("");
   }
-  if (plan.coveredByStock.length) {
-    lines.push("=== Covered by On-Hand Stock ===");
-    for (const item of plan.coveredByStock) {
-      lines.push(`  - ${item.name}: need ${item.ringsNeeded.toLocaleString()}r, have ${item.ringsOnHand.toLocaleString()}r`);
-    }
-  }
   return lines.join("\n");
 }
 
@@ -514,7 +482,7 @@ function renderShopping(p: ReturnType<typeof current>, colorCounts: ReturnType<t
     plan.totalRingsToBuy === 0
       ? "$0.00"
       : `~${formatMoney(plan.estimatedTotalUsd, "USD")}${plan.hasUnpricedItems ? "+" : ""}`,
-    plan.totalRingsToBuy === 0 ? "covered by stock" : "excl. shipping & tax",
+    "excl. shipping & tax",
   );
   addCard(
     "Order Plan",
@@ -538,16 +506,10 @@ function renderShopping(p: ReturnType<typeof current>, colorCounts: ReturnType<t
       el("div", { className: "shop-item-title" }, dot, el("strong", { textContent: item.name }), el("span", { className: "metal-tag", textContent: getMetal(item.metal).shortLabel })),
       el("span", {
         className: "mono-val",
-        textContent: item.ringsToBuy === 0 ? "In stock ✓" : `Buy ${item.ringsToBuy.toLocaleString()}r`,
+        textContent: `Buy ${item.ringsToBuy.toLocaleString()}r`,
       }),
     );
     row.append(head);
-
-    if (item.ringsToBuy === 0) {
-      row.append(el("div", { className: "shop-item-sub", textContent: `Need ${item.ringsNeeded.toLocaleString()}r · you have ${item.ringsOnHand.toLocaleString()}r on hand.` }));
-      colorListEl.append(row);
-      continue;
-    }
 
     if (item.offers.length === 0) {
       row.append(
@@ -617,7 +579,7 @@ function renderShopping(p: ReturnType<typeof current>, colorCounts: ReturnType<t
     supGroupsEl.append(
       el("p", {
         className: "hint",
-        textContent: plan.totalRingsToBuy === 0 ? "All rings are covered by your on-hand stock!" : "No catalog listings matched for this ring size.",
+        textContent: "No catalog listings matched for this ring size.",
       }),
     );
   } else {
@@ -659,7 +621,7 @@ function renderShopping(p: ReturnType<typeof current>, colorCounts: ReturnType<t
     }
   }
 
-  // Extra helpful notes (unmatched custom colors or stock-covered items)
+  // Extra helpful notes (unmatched custom colors)
   extraEl.replaceChildren();
   if (plan.unmatched.length > 0) {
     const box = el("div", { className: "avail-note spaced-sm" });
@@ -755,21 +717,7 @@ function renderDrafts(): void {
   ($("btn-redo") as HTMLButtonElement).disabled = !state.docs[state.view]?.future.length;
 }
 
-function renderKitStock(): void {
-  const kit = $("kit-stock-list");
-  if (!kit || kit.children.length > 0) return;
-  const workable = new Set(RING_SIZES.map(ringSizeId));
-  for (const [size, count] of Object.entries(kitRings)) {
-    const tr = document.createElement("tr");
-    tr.insertCell().textContent = workable.has(size) ? size : `${size} (too tight for E4-1)`;
-    tr.insertCell().textContent = "≈" + count.toLocaleString();
-    kit.append(tr);
-  }
-}
-
 export function initSidePanels(): void {
-  renderKitStock();
-
   // Populate Known Ring Colors metal filter
   const catMetal = document.getElementById("catalog-metal") as HTMLSelectElement | null;
   if (catMetal) {

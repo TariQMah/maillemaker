@@ -1,6 +1,5 @@
 import { inferColorMetal } from "./catalog.ts";
 import type { E41Layout } from "./e41-solver.ts";
-import { inventoryFor } from "./inventory.ts";
 import { isPreciousMetal, metalDensity } from "./metals.ts";
 import { EMPTY, rowLength, type Pattern } from "./pattern.ts";
 import { findRingSize, ringMassGrams } from "./ring-sizes.ts";
@@ -10,9 +9,6 @@ export interface ColorCount {
   name: string;
   hex: string;
   count: number;
-  stock?: number;
-  estimatedStock?: boolean;
-  shortfall: number; // 0 when stock is unknown or enough
 }
 
 export interface PatternStats {
@@ -31,8 +27,7 @@ export function countRings(p: Pattern): Map<number, number> {
 }
 
 /** Finished sheet size: outermost ring edges, with rings tilted per the layout. */
-export function sheetSizeMm(p: Pattern, layout: E41Layout): { widthMm: number; heightMm: number } {
-  const s = findRingSize(p.ringSizes[0]);
+export function sheetSizeMm(p: Pattern, layout: E41Layout, s = findRingSize(p.ringSizes[0])): { widthMm: number; heightMm: number } {
   const bigR = (s.idMm + s.wireMm) / 2;
   const halfX = bigR * Math.cos(layout.tilt) + s.wireMm / 2;
   const halfY = bigR + s.wireMm / 2;
@@ -43,21 +38,32 @@ export function sheetSizeMm(p: Pattern, layout: E41Layout): { widthMm: number; h
   };
 }
 
+/** Smallest and largest finished size over every valid weave spacing (fully compressed to fully stretched). */
+export function sizeRangeMm(p: Pattern, layouts: E41Layout[]): { width: [number, number]; height: [number, number] } {
+  const s = findRingSize(p.ringSizes[0]);
+  const sizes = layouts.map((l) => sheetSizeMm(p, l, s));
+  const span = (v: number[]): [number, number] => [Math.min(...v), Math.max(...v)];
+  return { width: span(sizes.map((x) => x.widthMm)), height: span(sizes.map((x) => x.heightMm)) };
+}
+
+/** "3.2–5.1 × 4.0–4.7 in", rounded outward to the nearest 0.1. */
+export function sizeRangeText(p: Pattern, layouts: E41Layout[], unit: "in" | "cm"): string {
+  const perTenth = (unit === "in" ? 25.4 : 10) / 10;
+  const text = ([lo, hi]: [number, number]) => `${(Math.floor(lo / perTenth) / 10).toFixed(1)}–${(Math.ceil(hi / perTenth) / 10).toFixed(1)}`;
+  const { width, height } = sizeRangeMm(p, layouts);
+  return `${text(width)} × ${text(height)} ${unit}`;
+}
+
 export function patternStats(p: Pattern, layout: E41Layout, ringsPerHour?: number): PatternStats {
   const counts = countRings(p);
   const colors: ColorCount[] = [...counts.entries()]
     .map(([index, count]) => {
       const c = p.palette[index];
-
-      const inventory = inventoryFor(p.ringSizes[0],c);
       return {
         index,
         name: c?.name ?? `color ${index}`,
         hex: c?.hex ?? "#ff00ff",
         count,
-        stock: inventory?.count,
-        estimatedStock: inventory?.estimated,
-        shortfall: inventory ? Math.max(0,count-inventory.count) : 0,
       };
     })
     .sort((a, b) => b.count - a.count);
@@ -113,6 +119,7 @@ export function rowChartText(p: Pattern): string {
 export function fabricationReportText(
   p: Pattern,
   layout: E41Layout,
+  layouts: E41Layout[],
   opts: { projectName?: string; ringsPerHour?: number; sparePct?: number } = {},
 ): string {
   const s = patternStats(p, layout, opts.ringsPerHour);
@@ -122,7 +129,7 @@ export function fabricationReportText(
   const lines: string[] = [
     `${opts.projectName || "Untitled Maille Pattern"} — Maillemaker E4-1 Build Sheet`,
     `Ring size: ${p.ringSizes[0]} | Grid: ${p.cols} × ${p.rows} (${p.rowMode} rows) | Total rings: ${s.total.toLocaleString()}`,
-    `Estimated finished size: ${(s.widthMm / 25.4).toFixed(1)} × ${(s.heightMm / 25.4).toFixed(1)} in (${(s.widthMm / 10).toFixed(1)} × ${(s.heightMm / 10).toFixed(1)} cm) — estimate only`,
+    `Estimated finished size: ${sizeRangeText(p, layouts, "in")} (${sizeRangeText(p, layouts, "cm")}), depending on stretch`,
     `Estimated weight: ${Math.round(s.weightGrams)} g (${ozTxt})${s.hours !== undefined ? ` | Est. time: ${s.hours.toFixed(1)} h` : ""}`,
     `Weave direction: Row 1 at top, left → right`,
     "",

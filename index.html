@@ -99,7 +99,6 @@
           <div class="palette-cols-header">
             <span>#</span>
             <span>Color</span>
-            <span>Stock</span>
             <span>Pick</span>
             <span></span>
           </div>
@@ -132,10 +131,10 @@
             <summary>Auto-generate inlay (local solver)</summary>
             <form id="inlay-form" class="stack-sm">
               <label class="field">Artwork <input type="file" id="inlay-image" accept="image/png,image/jpeg,image/webp" required /></label>
-              <label class="field">Ring stock
+              <label class="field">Rings
                 <select id="inlay-stock">
                   <option value="sheet" id="inlay-current">Current sheet</option>
-                  <option value="compact">20 AWG 7/64″ · compact stock</option>
+                  <option value="compact">20 AWG 7/64″ · compact</option>
                 </select>
               </label>
               <div class="row2">
@@ -182,6 +181,8 @@
             <label class="field">Width <input id="size-w" type="number" min="2" step="any" /></label>
             <label class="field">Height <input id="size-h" type="number" min="2" step="any" /></label>
           </div>
+
+          <p class="hint" id="size-target-note" hidden>Target size at the current stretch. Materials shows the full range.</p>
 
           <div class="preset-chips" id="size-presets">
             <button type="button" class="chip-btn" data-cols="20" data-rows="20">20×20</button>
@@ -231,6 +232,11 @@
           </details>
         </div>
       </div>
+
+      <nav class="credit-links" aria-label="About this app">
+        <a href="https://erynmontgomery.com" target="_blank" rel="noopener">erynmontgomery.com</a>
+        <a href="https://github.com/unlikely-archivist/maillemaker" target="_blank" rel="noopener">Source on GitHub</a>
+      </nav>
     </aside>
 
     <main class="stage" id="stage">
@@ -386,11 +392,6 @@
             <input id="rph" type="number" min="1" placeholder="e.g. 250" />
           </label>
 
-          <details class="card-details">
-            <summary>Bright aluminum kit estimates</summary>
-            <p class="hint">Approximate bag counts. Entering an explicit stock number for a color takes precedence.</p>
-            <table class="counts"><tbody id="kit-stock-list"></tbody></table>
-          </details>
         </div>
       </div>
 
@@ -673,7 +674,7 @@
           </button>
           <button type="button" id="modal-btn-json" class="export-card">
             <strong>Project File (.maillemaker.json)</strong>
-            <span>Full editable backup with palette, stock, weave progress &amp; image</span>
+            <span>Full editable backup with palette, weave progress &amp; image</span>
           </button>
         </div>
       </div>

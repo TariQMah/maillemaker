@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { countRings, patternStats, rowChart } from "../src/core/counts.ts";
+import { countRings, patternStats, rowChart, sheetSizeMm, sizeRangeMm, sizeRangeText } from "../src/core/counts.ts";
+import { validE41Layouts } from "../src/core/e41-solver.ts";
 import { EMPTY, newPattern, rowLength, withRings } from "../src/core/pattern.ts";
 import { findRingSize, ringMassGrams } from "../src/core/ring-sizes.ts";
 
@@ -28,15 +29,29 @@ describe("counts", () => {
     expect([...counts.values()].reduce((a, b) => a + b)).toBe(manual);
   });
 
-  it("reports shortfall only when stock is set", () => {
-    const p = newPattern({ cols: 4, rows: 4, ringSize: size });
-    p.palette[0].stock = 10;
-    const s = patternStats(p, layout);
-    expect(s.colors[0].shortfall).toBe(6);
-  });
-
   it("16 SWG 1/4 ring weighs about 0.14 g", () => {
     expect(ringMassGrams(findRingSize(size))).toBeCloseTo(0.14, 1);
+  });
+
+  it("finished size range spans every valid weave spacing", () => {
+    const s = findRingSize(size);
+    const layouts = validE41Layouts(s.idMm, s.wireMm);
+    const p = newPattern({ cols: 20, rows: 20, ringSize: size });
+    const range = sizeRangeMm(p, layouts);
+    expect(range.width[0]).toBeLessThan(range.width[1]);
+    for (const l of layouts) {
+      const { widthMm, heightMm } = sheetSizeMm(p, l);
+      expect(widthMm).toBeGreaterThanOrEqual(range.width[0]);
+      expect(widthMm).toBeLessThanOrEqual(range.width[1]);
+      expect(heightMm).toBeGreaterThanOrEqual(range.height[0]);
+      expect(heightMm).toBeLessThanOrEqual(range.height[1]);
+    }
+  });
+
+  it("size range text rounds outward, so it never reads as one exact number", () => {
+    const p = newPattern({ cols: 20, rows: 20, ringSize: size });
+    expect(sizeRangeText(p, [layout], "in")).toMatch(/^(\d+\.\d)–(?!\1)\d+\.\d × (\d+\.\d)–(?!\2)\d+\.\d in$/);
+    expect(sizeRangeText(p, [layout], "cm")).toMatch(/ cm$/);
   });
 
   it("row chart runs add up to each row's length", () => {

@@ -292,11 +292,10 @@ def generate(image_path, config, output, widths=None, max_width=381.0, max_heigh
     if all(k in stock for k in ("tilt_deg","id_mm","wire_mm")):
         woven(grid,colors,stock).save(output/"woven.png")
     size_id = stock.get("maillemaker_id")
-    kit = json.loads((Path(__file__).resolve().parents[3]/"data"/"kit-stock.json").read_text())["rings"]
     project_palette = []
     with (output/"materials.csv").open("w", newline="") as stream:
         writer = csv.writer(stream)
-        writer.writerow(["Finish","Ring size","Required","On hand","Basis","Shortfall","Supplier","SKU","Product"])
+        writer.writerow(["Finish","Ring size","Required","Supplier","SKU","Product"])
         for name,hex_color in palette.items():
             color = dict(name=name,hex=hex_color)
             material = stock.get("materials",{}).get(name)
@@ -304,16 +303,9 @@ def generate(image_path, config, output, widths=None, max_width=381.0, max_heigh
                 color["material"] = material
             else:
                 material = {}
-            balance = stock.get("on_hand",{}).get(name)
-            basis = ""
-            if balance is not None:
-                color["stock"] = balance
-                basis = "project count"
-            elif not material and name.lower() in ("silver","bright aluminum") and size_id in kit:
-                balance, basis = kit[size_id], "starting kit estimate"
             required = counts.get(name,0)
             if required:
-                writer.writerow([name,stock["name"],required,balance,basis,max(0,required-balance) if balance is not None else None,
+                writer.writerow([name,stock["name"],required,
                                  material.get("supplier"),material.get("sku"),material.get("url")])
             project_palette.append(color)
     if size_id:

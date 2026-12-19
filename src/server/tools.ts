@@ -14,7 +14,7 @@ const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 
 const INSTRUCTIONS = `maillemaker designs European 4-in-1 chainmaille inlays. Edits go to "Claude's draft" in the user's open browser tab; the user can adopt it.
 Start every session with get_notes: it holds lessons from earlier runs. When you learn something that would help next time (settings that worked, mistakes, the user's preferences), save it with add_note.
-For a new image, consult get_inventory, generate with the project-local npm run inlay command, then use review_inlay on editable.maillemaker.json. For interactive refinements, the existing loop is: load_image → set_sheet (size) → place_image → convert → get_preview (compare) → look at it critically → adjust settings or paint fixes → repeat until it matches the image.`;
+For a new image, generate with the project-local npm run inlay command, then use review_inlay on editable.maillemaker.json. For interactive refinements, the existing loop is: load_image → set_sheet (size) → place_image → convert → get_preview (compare) → look at it critically → adjust settings or paint fixes → repeat until it matches the image.`;
 
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 const text = (v: unknown): { content: Content[] } => ({ content: [{ type: "text", text: typeof v === "string" ? v : JSON.stringify(v, null, 1) }] });
@@ -63,7 +63,6 @@ export function createMcpServer(): McpServer {
     },
   );
 
-  bridged("get_inventory", "Read the documented kit and the user's current sheet palette with any on-hand counts.", "inventory");
   server.registerTool("review_inlay", {description:"Show a generated editable.maillemaker.json as a separate draft in the browser.", inputSchema:{path:z.string()}},async ({path})=>{
     const file=expandPath(path);
     if(extname(file)!==".json" || (await stat(file)).size>16*1024*1024) throw new Error("Choose a Maillemaker JSON file under 16 MB.");
@@ -91,7 +90,7 @@ export function createMcpServer(): McpServer {
     rows: z.number().int().min(2).max(400).optional(),
   });
   bridged("set_palette", "Replace the palette. Ring colors are palette indices, so keep existing indices stable when possible.", "setPalette", {
-    colors: z.array(z.object({ name: z.string(), hex: z.string().regex(/^#[0-9a-fA-F]{6}$/), stock: z.number().int().min(0).optional() })).min(1).max(32),
+    colors: z.array(z.object({ name: z.string(), hex: z.string().regex(/^#[0-9a-fA-F]{6}$/) })).min(1).max(32),
   });
   bridged("place_image", "Position the image on the sheet: fit (contain/cover/stretch), or fitSheetToImage to resize the sheet's height to the image, or move (mm) and scale about its center.", "placeImage", {
     fit: z.enum(["contain", "cover", "stretch"]).optional(),

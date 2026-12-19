@@ -1,7 +1,6 @@
 import { aspectRatio, e41FitLabel, findRingSize, RING_SIZES, ringSizeId } from "../core/ring-sizes.ts";
 // New / open / save project files, immediate autosave (MM-05), interactive spotlight tour, and fabrication exports (MM-04).
-import { fabricationReportText, patternStats } from "../core/counts.ts";
-import { kitRings } from "../core/inventory.ts";
+import { fabricationReportText, patternStats, sizeRangeText } from "../core/counts.ts";
 import { newPattern } from "../core/pattern.ts";
 import { parseProjectFile, toProjectFile, type ProjectFile } from "../core/project-file.ts";
 import { drawChart } from "./chart-image.ts";
@@ -49,7 +48,7 @@ export function chartPng(draft: DraftName = state.view): string {
   const p = current(draft), l = layout()!;
   const s = patternStats(p, l);
   const title = `${state.projectName || "Maillemaker"} · ${p.ringSizes[0]} E4-1 (${p.rowMode}) · ${p.cols} × ${p.rows} · ${s.total.toLocaleString()} rings`;
-  const sub = `Est. ${(s.widthMm / 25.4).toFixed(1)} × ${(s.heightMm / 25.4).toFixed(1)} in (${(s.widthMm / 10).toFixed(1)} × ${(s.heightMm / 10).toFixed(1)} cm) · Row 1 at top, left → right · Dashed ○ = gap`;
+  const sub = `Est. ${sizeRangeText(p, state.layouts!, "in")} (${sizeRangeText(p, state.layouts!, "cm")}), depending on stretch\nRow 1 at top, left → right · Dashed ○ = gap`;
   return drawChart(p, title, sub).toDataURL("image/png");
 }
 
@@ -337,7 +336,7 @@ export function initFiles(preview: Preview, onCloseDrawers?: () => void): void {
   for (const s of RING_SIZES) {
     const o = document.createElement("option");
     o.value = ringSizeId(s);
-    o.textContent = `${ringSizeId(s)} (AR ${aspectRatio(s).toFixed(1)} · ${e41FitLabel(s)})${kitRings[o.value] !== undefined ? " · kit" : ""}`;
+    o.textContent = `${ringSizeId(s)} (AR ${aspectRatio(s).toFixed(1)} · ${e41FitLabel(s)})`;
     newRingSize.append(o);
   }
 
@@ -463,7 +462,7 @@ export function initFiles(preview: Preview, onCloseDrawers?: () => void): void {
   const exportRows = () => {
     const l = layout();
     if (!l) return;
-    const text = fabricationReportText(current(), l, {
+    const text = fabricationReportText(current(), l, state.layouts!, {
       projectName: state.projectName,
       ringsPerHour: state.ringsPerHour,
       sparePct: state.sparePct,

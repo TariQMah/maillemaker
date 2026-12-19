@@ -7,13 +7,11 @@ import type { MetalId } from "./metals.ts";
 export const EMPTY = -1;
 
 export interface PaletteColor {
-  stockBySize?: Record<string, number>;
   material?: { ringSize: string; supplier: string; sku: string; url: string };
   metal?: MetalId; // e.g. "anodized-aluminum", "stainless-steel", "sterling-silver"
   catalogColor?: string; // canonical name in supplier-catalog.json when picked from Known Ring Colors
   name: string;
   hex: string;
-  stock?: number; // rings on hand, user-entered
 }
 
 export type RowMode = "equal" | "alternating";

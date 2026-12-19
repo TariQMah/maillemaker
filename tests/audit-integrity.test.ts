@@ -72,7 +72,7 @@ describe("MM-04 & MM-05 project round-trip & fabrication consistency", () => {
       for (const r of runs) if (r.color !== EMPTY) fromRuns.set(r.color, (fromRuns.get(r.color) ?? 0) + r.length);
     }
     expect(fromRuns).toEqual(counts);
-    const txt = fabricationReportText(p, layout, { projectName: "Eye Patch", sparePct: 10 });
+    const txt = fabricationReportText(p, layout, [layout], { projectName: "Eye Patch", sparePct: 10 });
     expect(txt).toContain("Eye Patch");
     expect(txt).toContain("includes +10% spare");
     expect(txt).toContain("gap");
