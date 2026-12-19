@@ -30,6 +30,7 @@ const NEW_COLOR_CYCLE = ["#1c4ec4", "#1c7a32", "#6c2eb8", "#d85a8c", "#147c7e", 
 let previewRef: Preview | null = null;
 let onSelectToolCallback: ((tool: "brush" | "eraser") => void) | null = null;
 let onOpenColorsTabCallback: (() => void) | null = null;
+let onEnterBuildModeCallback: (() => void) | null = null;
 let lastRowCount = 0;
 let lastPaletteSig = "";
 let lastPaletteLen = 0;
@@ -41,10 +42,12 @@ export function registerSidePanelHooks(opts: {
   preview: Preview;
   onSelectTool: (tool: "brush" | "eraser") => void;
   onOpenColorsTab: () => void;
+  onEnterBuildMode: () => void;
 }): void {
   previewRef = opts.preview;
   onSelectToolCallback = opts.onSelectTool;
   onOpenColorsTabCallback = opts.onOpenColorsTab;
+  onEnterBuildModeCallback = opts.onEnterBuildMode;
 }
 
 function updateColor(i: number, change: Partial<PaletteColor>): void {
@@ -701,7 +704,11 @@ function renderWeaveGuide(p: ReturnType<typeof current>): void {
       const label = run.color === EMPTY ? "gap" : p.palette[run.color]?.name ?? String(run.color);
       runsBox.append(el("span", { className: "run-chip" }, dot, `${run.length} ${label}`));
     }
-    item.onclick = () => setActiveBuildRow(state.highlightedRow === r ? null : r);
+    item.onclick = () => {
+      const next = state.highlightedRow === r ? null : r;
+      setActiveBuildRow(next);
+      if (next !== null) onEnterBuildModeCallback?.();
+    };
     item.append(cb, num, runsBox);
     container.append(item);
   });

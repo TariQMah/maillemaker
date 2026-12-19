@@ -77,7 +77,9 @@ export function toProjectFile(pattern: Pattern, extra: Omit<ProjectFile, "app" |
 }
 
 export function parseProjectFile(json: string): ProjectFile {
-  const result = projectSchema.safeParse(JSON.parse(json));
+  let data: unknown;
+  try { data = JSON.parse(json); } catch { throw new Error("not a valid maillemaker project: the file is damaged or a different type"); }
+  const result = projectSchema.safeParse(data);
   if (!result.success) throw new Error(`not a valid maillemaker project: ${result.error.issues[0]?.message ?? "unknown error"}`);
   return result.data;
 }

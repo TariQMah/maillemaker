@@ -8,3 +8,7 @@ test("older projects that saved ring stock still open, without the stock",()=>{
   Object.assign(file.pattern.palette[0],{stock:13,stockBySize:{'18 SWG 3/16"':5}});
   expect(parseProjectFile(JSON.stringify(file)).pattern).toEqual(p);
 });
+
+test("a file that isn't JSON gets a plain-language error",()=>{
+  expect(()=>parseProjectFile("{nope")).toThrow("not a valid maillemaker project");
+});

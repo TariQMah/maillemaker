@@ -70,6 +70,7 @@ registerSidePanelHooks({
     switchTab("left", "colors");
     if (window.innerWidth <= 900 && !leftPanel.classList.contains("open")) openDrawer("left");
   },
+  onEnterBuildMode: closeDrawers, // the build bar sits behind an open drawer
 });
 
 registerImagePanelHooks({
@@ -79,7 +80,7 @@ registerImagePanelHooks({
   },
   onOpenImageTab: () => {
     switchTab("left", "image");
-    if (window.innerWidth <= 900 && !leftPanel.classList.contains("open")) openDrawer("left");
+    closeDrawers(); // on small screens, show the result instead of the panel
   },
 });
 
