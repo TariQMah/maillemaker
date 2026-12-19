@@ -4,6 +4,7 @@ import {
   checkPatternAvailability,
   inferColorMetal,
   knownColorsFor,
+  offerKey,
   offersForColor,
   SUPPLIER_CATALOG,
 } from "../src/core/catalog.ts";
@@ -88,6 +89,19 @@ describe("Metrology & Supplier Catalog Accuracy", () => {
     }
     for (const [name, hex] of Object.entries(SUPPLIER_CATALOG.colors)) {
       expect(hex, name).toMatch(/^#[0-9a-fA-F]{6}$/);
+    }
+  });
+
+  it("keeps two finishes from one shop apart", () => {
+    const black = { name: "Black", hex: "#161619", metal: "anodized-aluminum" as const, catalogColor: "Black" };
+    const p = newPattern({ cols: 10, rows: 10, ringSize: '18 SWG 3/16"', palette: [black] });
+    const counts = [{ index: 0, name: "Black", hex: black.hex, count: 100 }];
+    const offers = offersForColor(black, '18 SWG 3/16"').filter((o) => o.supplier === "trl");
+    expect(new Set(offers.map((o) => o.finish)).size).toBeGreaterThan(1);
+    for (const offer of offers) {
+      const [line] = buildShoppingPlan(p, counts, { preferredOffers: { 0: offerKey(offer) } }).lines;
+      expect(line.selectedOffer).toBe(offer);
+      expect(line.estimatedNativeCost).toBe(offer.price);
     }
   });
 

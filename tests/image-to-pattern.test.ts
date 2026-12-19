@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
+  cropBox,
   DEFAULT_IMAGE_SETTINGS,
   detectPixelArt,
   extractPaletteFromPixels,
   fitPlacement,
   imageToPattern,
-  JUMP_RING_COLORS,
+  preparePixels,
   recommendGridSizes,
   type Pixels,
 } from "../src/core/image-to-pattern.ts";
+import { offersForColor, stockedRingColors } from "../src/core/catalog.ts";
+import { contentCrop } from "../src/core/image-labels.ts";
 import { pickLayout2D, validE41Layouts } from "../src/core/e41-solver.ts";
 import { RING_SIZES, ringSizeId } from "../src/core/ring-sizes.ts";
 import { brushDisk, fillSheet } from "../src/core/edit.ts";
@@ -182,10 +185,39 @@ describe("imageToPattern", () => {
     const img = image(20, 20, (x) =>
       x < 8 ? [24, 22, 28, 255] : x < 14 ? [190, 28, 36, 255] : x < 17 ? [175, 22, 30, 255] : [235, 195, 28, 255],
     );
-    const pal = extractPaletteFromPixels(img, 3, undefined, true);
+    const stocked = stockedRingColors('16 SWG 1/4"');
+    const pal = extractPaletteFromPixels(img, 3, undefined, stocked);
     expect(pal.length).toBeLessThanOrEqual(3);
-    const realHexes = new Set(JUMP_RING_COLORS.map((c) => c.hex));
-    for (const c of pal) expect(realHexes.has(c.hex)).toBe(true);
+    for (const c of pal) expect(stocked).toContainEqual(c);
+  });
+
+  it("snaps only to colors sold in the ring size and metal", () => {
+    const size = '16 SWG 1/4"';
+    const img = image(20, 20, (x) => (x < 12 ? [0xe8, 0xe4, 0xd8, 255] : [190, 28, 36, 255]));
+    for (const metal of ["anodized-aluminum", "copper"] as const) {
+      const pal = extractPaletteFromPixels(img, 4, undefined, stockedRingColors(size, metal));
+      expect(pal.length).toBeGreaterThan(0);
+      for (const c of pal) {
+        expect(c.metal).toBe(metal);
+        expect(offersForColor(c, size).some((o) => o.metal === metal), c.name).toBe(true);
+      }
+    }
+  });
+
+  it("a fully transparent image still snaps to a stocked color", () => {
+    const stocked = stockedRingColors('16 SWG 1/4"', "copper");
+    const [c] = extractPaletteFromPixels(image(4, 4, () => [0, 0, 0, 0]), 4, undefined, stocked);
+    expect(stocked).toContainEqual(c);
+  });
+
+  it("returns no colors when nothing is stocked in the size and metal", () => {
+    const stocked = stockedRingColors('14 SWG 9/32"', "anodized-aluminum");
+    expect(stocked).toEqual([]);
+    expect(extractPaletteFromPixels(image(4, 4, () => [190, 28, 36, 255]), 4, undefined, stocked)).toEqual([]);
+  });
+
+  it("without snapping, keeps the image's own colors", () => {
+    expect(extractPaletteFromPixels(image(4, 4, () => [0xe8, 0xe4, 0xd8, 255]), 4)).toEqual([{ name: "white", hex: "#e8e4d8" }]);
   });
 
   it("every ring size in RING_SIZES has workable E4-1 layouts", () => {
@@ -207,11 +239,79 @@ describe("imageToPattern", () => {
     expect(filled.rings.every((c) => c === RED)).toBe(true);
   });
 
-  it("recommendGridSizes returns current, recommended, and exact pixel art options", () => {
-    const img = image(20, 20, (x, y) => ((x + y) % 2 === 0 ? [20, 20, 24, 255] : [245, 245, 245, 255]));
-    const recs = recommendGridSizes(img, { x0: 0, y0: 0, w: 20, h: 20 }, layout, 40, 30, detectPixelArt(img));
+  // k×k blocks of a fixed pseudo-random n×n sprite, optionally with a plain margin and noise
+  const sprite = (n: number, k: number, margin = 0, noise = 0) =>
+    image(Math.round(n * k) + margin * 2, Math.round(n * k) + margin * 2, (x, y) => {
+      const c = Math.floor((x - margin) / k), r = Math.floor((y - margin) / k);
+      const inside = x >= margin && y >= margin && c < n && r < n;
+      const edge = c === 0 || r === 0 || c === n - 1 || r === n - 1;
+      const v = !inside ? 250 : edge || (c * 7 + r * 13 + c * r) % 3 === 0 ? 30 : 200;
+      const d = ((x * 31 + y * 17) % 3) * noise;
+      return [v - d, v - d, v - d, 255];
+    });
+
+  it("detects pixel art at whole, fractional, small and noisy scales", () => {
+    for (const [n, k, noise] of [[20, 10, 0], [16, 8, 0], [64, 18.75, 0], [24, 41.7, 5]] as const) {
+      const info = detectPixelArt(sprite(n, k, 0, noise));
+      expect([info.isPixelArt, info.suggestedCols, info.suggestedRows], `${n} @ ${k}`).toEqual([true, n, n]);
+    }
+  });
+
+  it("finds the pixel grid inside a margin once the crop is trimmed", () => {
+    const img = sprite(20, 15, 37);
+    const crop = contentCrop({ ...img, crop: { x0: 0, y0: 0, w: img.width, h: img.height }, adjust: settings.adjust });
+    const info = detectPixelArt(img, cropBox(img, { ...settings, crop }));
+    expect([info.isPixelArt, info.suggestedCols]).toEqual([true, 20]);
+  });
+
+  it("does not call a smooth round shape pixel art", () => {
+    const img = image(400, 400, (x, y) => (Math.hypot(x - 200, y - 200) < 150 ? [200, 30, 30, 255] : [255, 255, 255, 255]));
+    expect(detectPixelArt(img).isPixelArt).toBe(false);
+  });
+
+  it("recommends whole rings per pixel for pixel art", () => {
+    const img = sprite(20, 10);
+    const recs = recommendGridSizes(img, { x0: 0, y0: 0, w: 200, h: 200 }, layout, 40, 30, detectPixelArt(img));
     expect(recs.some((r) => r.id === "current" && r.cols === 40 && r.rows === 30)).toBe(true);
-    expect(recs.some((r) => r.id === "pixel" && r.cols === 20 && r.rows === 20 && r.recommended)).toBe(true);
+    expect(recs.some((r) => r.cols === 20 && r.rows === 20)).toBe(true);
+    const best = recs.filter((r) => r.recommended);
+    expect(best).toHaveLength(1);
+    expect(best[0].cols % 20).toBe(0);
+    expect(best[0].rows % 20).toBe(0);
+  });
+
+  it("recommends bigger sheets for busier pictures", () => {
+    const best = (img: Pixels) => recommendGridSizes(img, { x0: 0, y0: 0, w: 400, h: 400 }, layout, 20, 20).find((r) => r.recommended)!.rows;
+    const dots = (n: number) => image(400, 400, (x, y) => {
+      const p = 400 / n;
+      return Math.hypot((x % p) - p / 2, (y % p) - p / 2) < p * 0.35 ? [20, 20, 20, 255] : [250, 250, 250, 255];
+    });
+    const sizes = [1, 2, 4].map((n) => best(dots(n)));
+    expect(sizes[0]).toBeLessThan(sizes[1]);
+    expect(sizes[1]).toBeLessThan(sizes[2]);
+  });
+
+  it("removes only the outer background, to base rings or to gaps", () => {
+    // white page, red ring shape with a white center
+    const img = image(60, 60, (x, y) => {
+      const d = Math.max(Math.abs(x - 30), Math.abs(y - 30));
+      return d < 20 && d > 8 ? [184, 24, 30, 255] : [255, 255, 255, 255];
+    });
+    const sheet = newPattern({ cols: 20, rows: 20, ringSize: '16 SWG 1/4"', palette: [{ name: "silver", hex: "#c9ccd1" }, { name: "white", hex: "#ffffff" }, { name: "red", hex: "#b8181e" }] });
+    const grid = { ...settings, mapping: "grid" as const, fit: "stretch" as const, knockout: true, removeLone: false };
+    const silver = imageToPattern(img, sheet, layout, grid);
+    expect([getRing(silver, 0, 0), getRing(silver, 10, 10), getRing(silver, 10, 5)]).toEqual([0, 1, 2]);
+    const gaps = imageToPattern(img, sheet, layout, { ...grid, transparent: "empty", knockoutEmpty: true });
+    expect([getRing(gaps, 0, 0), getRing(gaps, 10, 10), getRing(gaps, 10, 5)]).toEqual([EMPTY, 1, 2]);
+  });
+
+  it("picks colors from the adjusted picture, without the removed background", () => {
+    const img = image(60, 60, (x, y) => (x > 15 && x < 45 && y > 15 && y < 45 ? [120, 120, 120, 255] : [255, 255, 255, 255]));
+    const box = { x0: 0, y0: 0, w: 60, h: 60 };
+    const plain = extractPaletteFromPixels(preparePixels(img, box, settings.adjust, true), 4);
+    expect(plain.map((c) => c.hex)).toEqual(["#787878"]);
+    const bright = extractPaletteFromPixels(preparePixels(img, box, { ...settings.adjust, brightness: 60 }, true), 4);
+    expect(parseInt(bright[0].hex.slice(1, 3), 16)).toBeGreaterThan(0x78);
   });
 
   it("pickLayout2D separates horizontal stretch from vertical drape monotonically", () => {

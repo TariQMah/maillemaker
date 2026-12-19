@@ -10,16 +10,19 @@ import {
   gridForImage,
   imagePlacement,
   imageToPattern,
+  preparePixels,
   recommendGridSizes,
   type ImageSettings,
   type PixelArtInfo,
   type Pixels,
 } from "../core/image-to-pattern.ts";
+import { stockedRingColors } from "../core/catalog.ts";
 import { contentCrop } from "../core/image-labels.ts";
+import { getMetal } from "../core/metals.ts";
 import { EMPTY, newPattern, resized, rowLength, type PaletteColor, type Pattern } from "../core/pattern.ts";
 import { imageHooks } from "./files.ts";
 import type { Preview } from "./preview.ts";
-import { current, layout, onRefresh, setPattern, setStatus, state, type DraftName } from "./state.ts";
+import { current, layout, onRefresh, setPattern, setStatus, STARTER_PALETTE, state, type DraftName } from "./state.ts";
 
 const MAX_SIDE = 1200;
 let settings: ImageSettings = structuredClone(DEFAULT_IMAGE_SETTINGS);
@@ -40,7 +43,8 @@ const imp = {
   colorMode: "extract" as "extract" | "palette",
   colorCount: 4,
   snapToReal: true,
-  knockout: "off" as "off" | "edge",
+  background: "keep" as "keep" | "silver" | "gaps",
+  recId: "", // chosen suggested size; empty once the user types their own
   style: "crisp" as "crisp" | "smooth" | "dither",
   extractedPalette: [] as PaletteColor[],
   stageBox: { x: 0, y: 0, w: 1, h: 1 }, // drawn image rect inside #imp-crop-stage
@@ -77,6 +81,11 @@ export async function loadImage(dataUrl: string, keepSettings = false): Promise<
   const img = new Image();
   img.src = dataUrl;
   await img.decode();
+  // look for a pixel grid at full size: shrinking first would blur it away
+  const full = el("canvas", { width: img.width, height: img.height });
+  const fg = full.getContext("2d")!;
+  fg.drawImage(img, 0, 0);
+  let pixelArt = detectPixelArt(fg.getImageData(0, 0, img.width, img.height));
   const k = Math.min(1, MAX_SIDE / Math.max(img.width, img.height));
   const c = el("canvas", { width: Math.max(1, Math.round(img.width * k)), height: Math.max(1, Math.round(img.height * k)) });
   const g = c.getContext("2d")!;
@@ -85,12 +94,22 @@ export async function loadImage(dataUrl: string, keepSettings = false): Promise<
   if (k < 1) dataUrl = c.toDataURL("image/png");
   const pixels = g.getImageData(0, 0, c.width, c.height);
   const hasAlpha = detectAlpha(pixels);
-  const pixelArt = detectPixelArt(pixels);
+  let crop = { left: 0, top: 0, right: 0, bottom: 0 };
+  if (!pixelArt.isPixelArt) {
+    // the grid may only line up once a plain margin is trimmed off
+    const trimmed = contentCrop({ ...fullFrame(pixels), adjust: DEFAULT_IMAGE_SETTINGS.adjust });
+    const found = detectPixelArt(pixels, cropBox(pixels, { ...DEFAULT_IMAGE_SETTINGS, crop: trimmed }));
+    if (found.isPixelArt) {
+      pixelArt = found;
+      crop = trimmed;
+    }
+  }
   source = { dataUrl, img, pixels, hasAlpha, pixelArt };
 
   if (!keepSettings) {
     settings = {
       ...structuredClone(DEFAULT_IMAGE_SETTINGS),
+      crop,
       mapping: "grid",
       fit: "stretch",
       place: null,
@@ -106,6 +125,10 @@ export async function loadImage(dataUrl: string, keepSettings = false): Promise<
   overlay.show = !keepSettings ? false : overlay.show;
   render();
   updateOverlay();
+}
+
+function fullFrame(px: Pixels) {
+  return { width: px.width, height: px.height, data: px.data, crop: { x0: 0, y0: 0, w: px.width, h: px.height } };
 }
 
 export async function loadImageFile(file: File): Promise<void> {
@@ -180,11 +203,16 @@ function initImportStudioModal(): void {
     scheduleImportPreview(true);
   };
 
+  const cropChanged = () => {
+    syncCropOverlayBox();
+    recomputeExtractedPalette();
+    refreshImportRecommendations();
+    updateImportPixelPreview();
+  };
   const endCrop = () => {
     if (!cropDrag) return;
     cropDrag = null;
-    refreshImportRecommendations();
-    updateImportPixelPreview();
+    cropChanged();
   };
 
   stage.addEventListener("pointermove", onMoveCrop);
@@ -194,23 +222,12 @@ function initImportStudioModal(): void {
   // Auto-trim & Reset crop
   $("imp-auto-trim").onclick = () => {
     if (!source) return;
-    const px = source.pixels;
-    imp.crop = contentCrop({
-      width: px.width,
-      height: px.height,
-      data: px.data,
-      crop: { x0: 0, y0: 0, w: px.width, h: px.height },
-      adjust: imp.adjust,
-    });
-    syncCropOverlayBox();
-    refreshImportRecommendations();
-    updateImportPixelPreview();
+    imp.crop = contentCrop({ ...fullFrame(source.pixels), adjust: imp.adjust });
+    cropChanged();
   };
   $("imp-reset-crop").onclick = () => {
     imp.crop = { left: 0, top: 0, right: 0, bottom: 0 };
-    syncCropOverlayBox();
-    refreshImportRecommendations();
-    updateImportPixelPreview();
+    cropChanged();
   };
 
   // Tone sliders
@@ -220,7 +237,7 @@ function initImportStudioModal(): void {
       imp.adjust[key] = Number(inp.value);
       $(valId).textContent = `${imp.adjust[key] > 0 ? "+" : ""}${imp.adjust[key]}`;
       drawImportCropCanvas();
-      scheduleImportPreview(false);
+      scheduleImportPreview(true);
     };
   };
   bindRange("imp-br", "imp-br-val", "brightness");
@@ -231,6 +248,7 @@ function initImportStudioModal(): void {
   const onDimsInput = () => {
     imp.cols = Math.max(4, Math.min(200, Math.round(Number($<HTMLInputElement>("imp-cols").value) || 20)));
     imp.rows = Math.max(4, Math.min(200, Math.round(Number($<HTMLInputElement>("imp-rows").value) || 20)));
+    imp.recId = "";
     syncRecActive();
     scheduleImportPreview(false);
   };
@@ -269,12 +287,15 @@ function initImportStudioModal(): void {
   };
 
   $<HTMLSelectElement>("imp-knockout").onchange = (e) => {
-    imp.knockout = (e.target as HTMLSelectElement).value as "off" | "edge";
+    imp.background = (e.target as HTMLSelectElement).value as typeof imp.background;
+    syncImportHints();
+    recomputeExtractedPalette();
     updateImportPixelPreview();
   };
 
   $<HTMLSelectElement>("imp-style").onchange = (e) => {
     imp.style = (e.target as HTMLSelectElement).value as "crisp" | "smooth" | "dither";
+    syncImportHints();
     updateImportPixelPreview();
   };
 
@@ -282,8 +303,9 @@ function initImportStudioModal(): void {
   $("imp-apply").onclick = async () => {
     if (!source || !layout()) return;
     const dlg = $<HTMLDialogElement>("modal-image-import");
-    const basePalette = imp.colorMode === "extract" && imp.extractedPalette.length ? imp.extractedPalette : current().palette;
     const cur = current();
+    const basePalette = sheetPalette();
+    if (!basePalette.length) return;
     const targetPattern = newPattern({
       cols: imp.cols,
       rows: imp.rows,
@@ -295,17 +317,18 @@ function initImportStudioModal(): void {
     });
     targetPattern.stretchX = cur.stretchX;
     targetPattern.stretchY = cur.stretchY;
+    targetPattern.defaultMetal = cur.defaultMetal;
 
     settings = buildImportSettings();
-    const result = imageToPattern(source.pixels, targetPattern, layout()!, settings);
+    const result = withoutUnusedColors(imageToPattern(source.pixels, targetPattern, layout()!, settings));
     converted = true;
-    overlay.show = false;
+    overlay.show = true;
     await setPattern(result);
     dlg.close();
     render();
     updateOverlay();
     onOpenImageTab?.();
-    setStatus(`Pixelated & applied onto ${imp.cols} × ${imp.rows} rings`, false, true);
+    setStatus(`Applied to ${imp.cols} × ${imp.rows} rings. Your picture is on top for tracing: press O to hide it.`, false, true);
   };
 
   // Tracing overlay only
@@ -338,9 +361,10 @@ function buildImportSettings(): ImageSettings {
     colorMode: "palette",
     allowed: [],
     background: 0,
-    knockout: imp.knockout === "edge",
+    knockout: imp.background !== "keep",
     knockoutMode: "edge",
-    transparent: source?.hasAlpha ? "empty" : "white",
+    knockoutEmpty: imp.background === "gaps",
+    transparent: imp.background === "gaps" ? "empty" : imp.background === "silver" ? "background" : "white",
     sampling: imp.style === "crisp" ? "mode" : "average",
     detail: 1,
     dither: imp.style === "dither" ? "diffusion" : "none",
@@ -355,15 +379,63 @@ function buildImportSettings(): ImageSettings {
 function recomputeExtractedPalette(): void {
   if (!source) return;
   const box = cropBox(source.pixels, { ...DEFAULT_IMAGE_SETTINGS, crop: imp.crop });
-  imp.extractedPalette = extractPaletteFromPixels(source.pixels, imp.colorCount, box, imp.snapToReal);
+  const cur = current();
+  const ringColors = imp.snapToReal ? stockedRingColors(cur.ringSizes[0], cur.defaultMetal) : undefined;
+  const pixels = preparePixels(source.pixels, box, imp.adjust, imp.background !== "keep");
+  imp.extractedPalette = extractPaletteFromPixels(pixels, imp.colorCount, box, ringColors);
   renderImportSwatches();
+}
+
+/** Colors the import will use. Empty when snapping is on and nothing is stocked in the ring size and metal. */
+function importPalette(): PaletteColor[] {
+  return imp.colorMode === "extract" ? imp.extractedPalette : current().palette;
+}
+
+/** Palette for the new sheet. A removed background needs silver rings first, as the base. */
+function sheetPalette(): PaletteColor[] {
+  const pal = importPalette();
+  if (imp.background !== "silver" || !pal.length) return pal;
+  const silver = pal.find((c) => c.hex === STARTER_PALETTE[0].hex) ?? STARTER_PALETTE[0];
+  return [silver, ...pal.filter((c) => c !== silver)];
+}
+
+/** Drop colors the picture asked for but no ring ended up using. */
+function withoutUnusedColors(p: Pattern): Pattern {
+  if (imp.colorMode !== "extract") return p;
+  const keep = p.palette.map((_, i) => i).filter((i) => p.rings.includes(i));
+  if (!keep.length) return p;
+  return { ...p, palette: keep.map((i) => p.palette[i]), rings: p.rings.map((v) => (v === EMPTY ? EMPTY : keep.indexOf(v))) };
+}
+
+const BACKGROUND_HINTS = {
+  keep: "Every part of the picture becomes rings.",
+  silver: "The plain area around your subject becomes silver base rings.",
+  gaps: "No rings around your subject, so the piece is cut to its shape.",
+};
+const STYLE_HINTS = {
+  crisp: "Each ring takes the main color under it. Best for logos, icons and pixel art.",
+  smooth: "Each ring takes the average color under it. Best for soft drawings.",
+  dither: "Mixes rings of two colors to fake the shades in between. Best for photos on big sheets.",
+};
+function syncImportHints(): void {
+  document.getElementById("imp-knockout-hint")!.textContent = BACKGROUND_HINTS[imp.background];
+  document.getElementById("imp-style-hint")!.textContent = STYLE_HINTS[imp.style];
 }
 
 function renderImportSwatches(): void {
   const box = document.getElementById("imp-swatches");
   if (!box) return;
   box.replaceChildren();
-  const pal = imp.colorMode === "extract" ? imp.extractedPalette : current().palette;
+  const pal = sheetPalette();
+  (document.getElementById("imp-apply") as HTMLButtonElement).disabled = !pal.length;
+  if (!pal.length) {
+    const cur = current();
+    box.append(el("div", {
+      className: "alert-warn",
+      textContent: `No ${getMetal(cur.defaultMetal).label} colors are sold in ${cur.ringSizes[0]}. Change the ring size or metal, or turn off snapping.`,
+    }));
+    return;
+  }
   for (const c of pal) {
     const dot = el("span", { className: "dot" });
     dot.style.background = c.hex;
@@ -397,8 +469,12 @@ function drawImportCropCanvas(): void {
   canvas.style.height = `${drawH}px`;
   const g = canvas.getContext("2d")!;
   g.imageSmoothingEnabled = !source.pixelArt.isPixelArt;
-  g.filter = `brightness(${100 + imp.adjust.brightness}%) contrast(${100 + imp.adjust.contrast}%) saturate(${100 + imp.adjust.saturation}%)`;
   g.drawImage(img, 0, 0, drawW, drawH);
+  // same tone math as the rings, so what you see here is what gets converted
+  const shown = g.getImageData(0, 0, drawW, drawH);
+  const toned = preparePixels(shown, { x0: 0, y0: 0, w: drawW, h: drawH }, imp.adjust, false);
+  shown.data.set(toned.data);
+  g.putImageData(shown, 0, 0);
 
   imp.stageBox = {
     x: (stageW - drawW) / 2,
@@ -429,12 +505,14 @@ function refreshImportRecommendations(): void {
   if (!box || !source || !l) return;
   const cur = current();
   const cBox = cropBox(source.pixels, { ...DEFAULT_IMAGE_SETTINGS, crop: imp.crop });
-  const recs = recommendGridSizes(source.pixels, cBox, l, cur.cols, cur.rows, source.pixelArt);
+  const recs = recommendGridSizes(source.pixels, cBox, l, cur.cols, cur.rows, detectPixelArt(source.pixels, cBox));
+  const chosen = recs.find((r) => r.id === imp.recId) ?? (imp.recId ? recs.find((r) => r.recommended) : undefined);
+  if (chosen) setImportSize(chosen.cols, chosen.rows, chosen.id);
   box.replaceChildren();
   for (const r of recs) {
     const tmp = { cols: r.cols, rows: r.rows, rowMode: cur.rowMode, ringSizes: cur.ringSizes } as Pattern;
     const inches = sizeRangeText(tmp, state.layouts!, "in");
-    const title = el("strong", {}, `${r.cols} × ${r.rows}`);
+    const title = el("strong", {}, `${r.cols} × ${r.rows} rings`);
     if (r.recommended) title.append(el("span", { className: "rec-badge", textContent: "Best" }));
     const btn = el(
       "button",
@@ -449,15 +527,20 @@ function refreshImportRecommendations(): void {
     btn.dataset.recCols = String(r.cols);
     btn.dataset.recRows = String(r.rows);
     btn.onclick = () => {
-      imp.cols = r.cols;
-      imp.rows = r.rows;
-      (document.getElementById("imp-cols") as HTMLInputElement).value = String(r.cols);
-      (document.getElementById("imp-rows") as HTMLInputElement).value = String(r.rows);
+      setImportSize(r.cols, r.rows, r.id);
       syncRecActive();
       updateImportPixelPreview();
     };
     box.append(btn);
   }
+}
+
+function setImportSize(cols: number, rows: number, recId: string): void {
+  imp.cols = cols;
+  imp.rows = rows;
+  imp.recId = recId;
+  (document.getElementById("imp-cols") as HTMLInputElement).value = String(cols);
+  (document.getElementById("imp-rows") as HTMLInputElement).value = String(rows);
 }
 
 function syncRecActive(): void {
@@ -482,7 +565,11 @@ function updateImportPixelPreview(): void {
   if (!canvas || !source || !l) return;
   if (dimsLabel) dimsLabel.textContent = `${imp.cols} × ${imp.rows} rings`;
 
-  const pal = imp.colorMode === "extract" && imp.extractedPalette.length ? imp.extractedPalette : current().palette;
+  const pal = sheetPalette();
+  if (!pal.length) {
+    canvas.getContext("2d")!.clearRect(0, 0, canvas.width, canvas.height);
+    return;
+  }
   const cur = current();
   const target = newPattern({
     cols: imp.cols,
@@ -496,25 +583,25 @@ function updateImportPixelPreview(): void {
   const s = buildImportSettings();
   const pat = imageToPattern(source.pixels, target, l, s);
 
-  // Render crisp 1:1 pixelated ring preview matching actual ring cell aspect ratio
+  // Draw rings, not flat squares, so thin details that get lost in the weave look lost here too
   const ratio = l.sy / l.sx;
-  const maxDim = 280;
-  const cellX = Math.max(2, Math.floor(maxDim / Math.max(pat.cols + 0.5, pat.rows * ratio)));
-  const cellY = Math.max(2, Math.round(cellX * ratio));
-  canvas.width = Math.ceil((pat.cols + 0.5) * cellX);
-  canvas.height = Math.max(1, pat.rows * cellY);
+  const cellX = Math.max(5, Math.min(28, 640 / Math.max(pat.cols, pat.rows * ratio)));
+  const cellY = cellX * ratio;
+  const wire = cellX * 0.24, rx = cellX * 0.58, ry = cellY * 0.82;
+  canvas.width = Math.ceil((pat.cols + 1) * cellX);
+  canvas.height = Math.ceil((pat.rows + 1) * cellY);
   const g = canvas.getContext("2d")!;
   g.fillStyle = "#0b0a0e";
   g.fillRect(0, 0, canvas.width, canvas.height);
-
+  g.lineWidth = wire;
   for (let r = 0; r < pat.rows; r++) {
     for (let c = 0; c < rowLength(pat, r); c++) {
       const v = pat.rings[r * pat.cols + c];
       if (v === EMPTY) continue;
-      g.fillStyle = pat.palette[v]?.hex ?? "#f0f";
-      const x = c * cellX + (r % 2) * (cellX / 2);
-      const y = r * cellY;
-      g.fillRect(x, y, Math.max(1, cellX - 0.5), Math.max(1, cellY - 0.5));
+      g.strokeStyle = pat.palette[v]?.hex ?? "#f0f";
+      g.beginPath();
+      g.ellipse((c + 0.75 + (r % 2) / 2) * cellX, (r + 1) * cellY, rx, ry, 0, 0, Math.PI * 2);
+      g.stroke();
     }
   }
 }
@@ -528,21 +615,14 @@ export function openImportStudio(): void {
   const cur = current();
   imp.crop = { ...settings.crop };
   imp.adjust = { ...settings.adjust };
-  // Default dimensions: if pixel art matches nicely, default to pixel art dims; else start at current canvas dims
-  if (source.pixelArt.isPixelArt && source.pixelArt.suggestedCols <= 128 && source.pixelArt.suggestedRows <= 128) {
-    imp.cols = source.pixelArt.suggestedCols;
-    imp.rows = source.pixelArt.suggestedRows;
-    imp.colorCount = Math.max(2, Math.min(8, source.pixelArt.uniqueColors || 4));
-    imp.style = "crisp";
-  } else {
-    imp.cols = cur.cols;
-    imp.rows = cur.rows;
-    imp.colorCount = 4;
-    imp.style = "crisp";
-  }
+  imp.cols = cur.cols;
+  imp.rows = cur.rows;
+  imp.recId = "suggested"; // refreshImportRecommendations swaps in the suggested size
+  imp.colorCount = source.pixelArt.isPixelArt ? Math.max(2, Math.min(8, source.pixelArt.uniqueColors || 4)) : 4;
+  imp.style = "crisp";
   imp.colorMode = "extract";
   imp.snapToReal = true;
-  imp.knockout = "off";
+  imp.background = source.hasAlpha ? "silver" : "keep";
 
   // Sync form inputs
   (document.getElementById("imp-br") as HTMLInputElement).value = String(imp.adjust.brightness);
@@ -559,7 +639,10 @@ export function openImportStudio(): void {
     b.classList.toggle("active", Number(b.dataset.nc) === imp.colorCount);
   });
   (document.getElementById("imp-snap-real") as HTMLInputElement).checked = imp.snapToReal;
-  (document.getElementById("imp-knockout") as HTMLSelectElement).value = imp.knockout;
+  const backgroundSelect = document.getElementById("imp-knockout") as HTMLSelectElement;
+  backgroundSelect.querySelector<HTMLOptionElement>('[value="keep"]')!.disabled = source.hasAlpha; // nothing there to keep
+  backgroundSelect.value = imp.background;
+  syncImportHints();
   (document.getElementById("imp-style") as HTMLSelectElement).value = imp.style;
 
   if (!dlg.open) dlg.showModal();

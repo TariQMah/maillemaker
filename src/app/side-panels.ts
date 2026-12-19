@@ -5,6 +5,7 @@ import {
   getSupplier,
   inferColorMetal,
   knownColorsFor,
+  offerKey,
   offersForColor,
   SUPPLIER_CATALOG,
   type ShoppingPlan,
@@ -15,7 +16,7 @@ import { getMetal, isPreciousMetal, METALS, type MetalId } from "../core/metals.
 import { EMPTY, type PaletteColor } from "../core/pattern.ts";
 import { findRingSize, RING_SIZES, ringSizeId } from "../core/ring-sizes.ts";
 import type { Preview } from "./preview.ts";
-import { adoptClaude, current, discardClaude, layout, notifyMetaChange, onRefresh, setPattern, setStatus, showDraft, STARTER_PALETTE, state } from "./state.ts";
+import { adoptClaude, current, discardClaude, layout, notifyMetaChange, onRefresh, setPattern, setStatus, showDraft, state } from "./state.ts";
 
 const $ = (id: string) => document.getElementById(id)!;
 
@@ -366,6 +367,9 @@ function renderStats(): void {
   addCard("Est. Weight", `${Math.round(s.weightGrams)} g`, ozSub);
   addCard("Est. Time", s.hours === undefined ? "—" : `${s.hours.toFixed(1)} hrs`, s.hours === undefined ? "set speed below" : `@ ${state.ringsPerHour}/hr`);
 
+  const cost = el("div", { className: "metric-card wide", id: "stats-cost" });
+  cards.append(cost);
+
   const weightNote = document.getElementById("weight-metal-note");
   if (weightNote) {
     const usedMetals = usedMetalIds.map((m) => getMetal(m).label);
@@ -466,10 +470,21 @@ function renderShopping(p: ReturnType<typeof current>, colorCounts: ReturnType<t
   const plan = buildShoppingPlan(p, colorCounts, {
     sparePct: state.sparePct,
     defaultMetal: p.defaultMetal,
-    preferredSuppliers: state.preferredSuppliers,
+    preferredOffers: state.preferredOffers,
     priceOverrides: state.priceOverrides,
   });
   lastShoppingPlan = plan;
+
+  const costText = plan.totalRingsToBuy === 0
+    ? "$0.00"
+    : `~${formatMoney(plan.estimatedTotalUsd, "USD")}${plan.hasUnpricedItems ? "+" : ""}`;
+  document.getElementById("stats-cost")?.replaceChildren(
+    el("span", { className: "m-label", textContent: "Est. Cost" }),
+    el("span", { className: "m-val", textContent: costText }),
+    el("span", { className: "m-sub", textContent: plan.unmatched.length
+      ? `missing ${plan.unmatched.length} color${plan.unmatched.length === 1 ? "" : "s"} not sold in this size`
+      : `${plan.totalPacks} pack${plan.totalPacks === 1 ? "" : "s"}, before shipping & tax` }),
+  );
 
   sumCards.replaceChildren();
   const addCard = (label: string, val: string, sub?: string) => {
@@ -482,9 +497,7 @@ function renderShopping(p: ReturnType<typeof current>, colorCounts: ReturnType<t
   };
   addCard(
     "Est. Cost",
-    plan.totalRingsToBuy === 0
-      ? "$0.00"
-      : `~${formatMoney(plan.estimatedTotalUsd, "USD")}${plan.hasUnpricedItems ? "+" : ""}`,
+    costText,
     "excl. shipping & tax",
   );
   addCard(
@@ -534,14 +547,14 @@ function renderShopping(p: ReturnType<typeof current>, colorCounts: ReturnType<t
       const matchTxt = o.match === "exact" ? "" : ` [${o.supplierSize}]`;
       const finishTxt = o.finish && o.finish !== "bare" && o.finish !== "shiny" ? ` (${o.finish})` : "";
       const opt = el("option", {
-        value: o.supplier,
+        value: offerKey(o),
         textContent: `${sup?.short ?? o.supplier.toUpperCase()}${finishTxt} · ${priceTxt}/${formatPackLabel(o.packType, o.packQty, o.ringsPerPack, o.ringsPerPackEstimated)}${matchTxt}`,
       });
-      if (item.selectedOffer?.supplier === o.supplier) opt.selected = true;
+      if (item.selectedOffer === o) opt.selected = true;
       sel.append(opt);
     }
     sel.onchange = () => {
-      state.preferredSuppliers[item.colorIndex] = sel.value;
+      state.preferredOffers[item.colorIndex] = sel.value;
       renderShopping(current(), patternStats(current(), layout()!, state.ringsPerHour).colors);
     };
 
@@ -773,13 +786,15 @@ export function initSidePanels(): void {
 
   $("btn-reset-palette").onclick = () => {
     const p = current();
-    const starter = STARTER_PALETTE.map((c) => ({ ...c }));
-    const rings = p.rings.map((r) => (r === EMPTY ? EMPTY : r < starter.length ? r : 0));
-    state.color = 1;
+    const keep = p.palette.map((_, i) => i).filter((i) => p.rings.includes(i));
+    if (!keep.length) keep.push(0);
+    const removed = p.palette.length - keep.length;
+    if (!removed) return void setStatus("Every palette color is in use");
+    state.color = Math.max(0, keep.indexOf(state.color));
     lastPaletteSig = "";
     lastPaletteLen = 0;
-    setPattern({ ...p, palette: starter, rings });
-    setStatus("Reset palette to starter colors", false, true);
+    setPattern({ ...p, palette: keep.map((i) => p.palette[i]), rings: p.rings.map((r) => (r === EMPTY ? EMPTY : keep.indexOf(r))) });
+    setStatus(`Removed ${removed} unused color${removed === 1 ? "" : "s"}`, false, true);
   };
 
   $("btn-fill-sheet").onclick = () => {

@@ -1,9 +1,11 @@
 import { aspectRatio, e41FitLabel, findRingSize, RING_SIZES, ringSizeId } from "../core/ring-sizes.ts";
 // New / open / save project files, immediate autosave (MM-05), interactive spotlight tour, and fabrication exports (MM-04).
 import { fabricationReportText, patternStats, sizeRangeText } from "../core/counts.ts";
-import { newPattern } from "../core/pattern.ts";
+import type { E41Layout } from "../core/e41-solver.ts";
+import { newPattern, type Pattern } from "../core/pattern.ts";
 import { parseProjectFile, toProjectFile, type ProjectFile } from "../core/project-file.ts";
 import { drawChart } from "./chart-image.ts";
+import { getLayouts } from "./layouts.ts";
 import type { Preview } from "./preview.ts";
 import { current, layout, notifyMetaChange, onMetaChange, onRefresh, resetDocs, setStatus, STARTER_PALETTE, state, type DraftName } from "./state.ts";
 
@@ -316,8 +318,15 @@ export function initFiles(preview: Preview, onCloseDrawers?: () => void): void {
   };
 
   document.querySelectorAll<HTMLDialogElement>("dialog.studio-dialog").forEach((dlg) => {
+    // Close only when the press started outside too: dragging to select text can end out there
+    let pressedOutside = false;
+    const isOutside = (e: MouseEvent) => {
+      const r = dlg.getBoundingClientRect();
+      return e.target === dlg && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom);
+    };
+    dlg.addEventListener("pointerdown", (e) => { pressedOutside = isOutside(e); });
     dlg.addEventListener("click", (e) => {
-      if (e.target === dlg) dlg.close();
+      if (pressedOutside && isOutside(e)) dlg.close();
     });
     dlg.querySelectorAll("[data-close-dialog]").forEach((btn) => {
       btn.addEventListener("click", () => dlg.close());
@@ -329,7 +338,6 @@ export function initFiles(preview: Preview, onCloseDrawers?: () => void): void {
   const newCols = $<HTMLInputElement>("new-cols");
   const newRows = $<HTMLInputElement>("new-rows");
   const newRingSize = $<HTMLSelectElement>("new-ring-size");
-  const newBaseColor = $<HTMLSelectElement>("new-base-color");
   const newNameInput = $<HTMLInputElement>("new-project-name");
   const dirtyWarn = $("new-dirty-warn");
 
@@ -340,14 +348,29 @@ export function initFiles(preview: Preview, onCloseDrawers?: () => void): void {
     newRingSize.append(o);
   }
 
-  newBaseColor.replaceChildren();
-  STARTER_PALETTE.forEach((c, i) => {
-    const o = document.createElement("option");
-    o.value = String(i);
-    o.textContent = c.name.charAt(0).toUpperCase() + c.name.slice(1) + (i === 0 ? " (default)" : "");
-    newBaseColor.append(o);
-  });
-  newBaseColor.value = "0";
+  const sizeText = (cols: number, rows: number, layouts: E41Layout[]) =>
+    sizeRangeText({ cols, rows, rowMode: current("mine").rowMode, ringSizes: [newRingSize.value] } as Pattern, layouts, "in");
+  const showNewSizes = async () => {
+    const ringSize = newRingSize.value;
+    const layouts = await getLayouts(findRingSize(ringSize));
+    if (newRingSize.value !== ringSize) return; // picked another size while this one was solving
+    modalNew.querySelectorAll<HTMLButtonElement>("[data-tpl-cols]").forEach((btn) => {
+      btn.querySelector("[data-tpl-size]")!.textContent = sizeText(Number(btn.dataset.tplCols), Number(btn.dataset.tplRows), layouts);
+    });
+    const cols = Number(newCols.value), rows = Number(newRows.value);
+    $("new-size-note").textContent = cols >= 2 && rows >= 2
+      ? `Finished size: ${sizeText(cols, rows, layouts)}, from squeezed tight to fully stretched. ${(cols * rows).toLocaleString()} rings.`
+      : "";
+  };
+  newRingSize.onchange = showNewSizes;
+  newCols.oninput = showNewSizes;
+  newRows.oninput = showNewSizes;
+  // Enter in the name box should not wipe the sheet
+  newNameInput.onkeydown = (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    newRingSize.focus();
+  };
 
   const openNew = () => {
     onCloseDrawers?.();
@@ -356,9 +379,9 @@ export function initFiles(preview: Preview, onCloseDrawers?: () => void): void {
     newRows.value = String(p.rows);
     newNameInput.value = "Untitled Inlay";
     newRingSize.value = RING_SIZES.some((r) => ringSizeId(r) === p.ringSizes[0]) ? p.ringSizes[0] : '16 SWG 1/4"';
-    newBaseColor.value = "0";
     dirtyWarn.hidden = !state.dirty;
     if (!modalNew.open) modalNew.showModal();
+    void showNewSizes();
   };
   openNewModalFn = openNew;
   $("btn-new").onclick = openNew;
@@ -371,6 +394,7 @@ export function initFiles(preview: Preview, onCloseDrawers?: () => void): void {
     btn.onclick = () => {
       newCols.value = btn.dataset.tplCols!;
       newRows.value = btn.dataset.tplRows!;
+      void showNewSizes();
     };
   });
 
@@ -379,11 +403,10 @@ export function initFiles(preview: Preview, onCloseDrawers?: () => void): void {
     const cols = Math.max(2, Math.min(200, Math.round(Number(newCols.value) || 20)));
     const rows = Math.max(2, Math.min(200, Math.round(Number(newRows.value) || 20)));
     const ringSize = newRingSize.value || '16 SWG 1/4"';
-    const background = Number(newBaseColor.value) || 0;
     const name = newNameInput.value.trim() || "Untitled Inlay";
     imageHooks.clear();
     const p = current("mine");
-    state.color = background === 0 ? 1 : 0;
+    state.color = 0;
     nameInput.value = name;
     await resetDocs(
       newPattern({
@@ -392,7 +415,6 @@ export function initFiles(preview: Preview, onCloseDrawers?: () => void): void {
         rowMode: p.rowMode,
         ringSize,
         palette: STARTER_PALETTE,
-        background,
         relax: 0.5,
       }),
       name,

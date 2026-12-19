@@ -169,6 +169,13 @@ export function knownColorsFor(ringSize: string, metalFilter?: MetalId | "all"):
   });
 }
 
+/** Catalog colors that can be bought in `ringSize` and `metal`, as palette entries. */
+export function stockedRingColors(ringSize: string, metal: MetalId = "anodized-aluminum"): PaletteColor[] {
+  return knownColorsFor(ringSize, metal)
+    .filter((e) => e.suppliersInSize.length > 0)
+    .map((e) => ({ name: e.name, hex: e.hex, metal: e.metal, catalogColor: e.name }));
+}
+
 function isBetterOffer(a: CatalogOffer, b?: CatalogOffer): boolean {
   if (!b) return true;
   if (a.match === "exact" && b.match !== "exact") return true;
@@ -203,6 +210,11 @@ export function offersForColor(c: PaletteColor, ringSize: string, defaultMetal: 
 
   const list = exactMetalMatches.length ? exactMetalMatches : fallbackMatches;
   return list.sort((a, b) => (isBetterOffer(a, b) ? -1 : 1));
+}
+
+/** Identifies one listing. A shop can sell the same color in more than one finish, each with its own page. */
+export function offerKey(o: CatalogOffer): string {
+  return `${o.supplier}|${o.finish ?? ""}|${o.url}`;
 }
 
 export interface ColorAvailabilityIssue {
@@ -293,7 +305,7 @@ export interface ShoppingPlan {
 
 /**
  * Compute a non-blocking, multi-supplier shopping plan & cost estimate for the current pattern.
- * Respects optional spare % and per-color supplier/price overrides.
+ * Respects optional spare % and per-color listing/price overrides.
  */
 export function buildShoppingPlan(
   p: Pattern,
@@ -301,7 +313,7 @@ export function buildShoppingPlan(
   opts: {
     sparePct?: number;
     defaultMetal?: MetalId;
-    preferredSuppliers?: Record<number, string>; // palette index -> supplier id
+    preferredOffers?: Record<number, string>; // palette index -> offerKey
     priceOverrides?: Record<number, number>; // palette index -> custom USD/pack price
   } = {},
 ): ShoppingPlan {
@@ -317,9 +329,9 @@ export function buildShoppingPlan(
     const ringsToBuy = spare > 0 ? Math.ceil(cc.count * (1 + spare / 100)) : cc.count;
     const offers = offersForColor(sw, ringSize, defaultMetal);
 
-    const prefSup = opts.preferredSuppliers?.[cc.index];
+    const preferred = opts.preferredOffers?.[cc.index];
     const selectedOffer =
-      (prefSup ? offers.find((o) => o.supplier === prefSup) : undefined) ??
+      (preferred ? offers.find((o) => offerKey(o) === preferred) : undefined) ??
       offers[0] ??
       null;
 

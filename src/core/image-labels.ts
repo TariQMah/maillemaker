@@ -51,14 +51,13 @@ export function edgeColor(img: LabelInput): RGB {
 /** Bounding box (fractions trimmed from each side) of pixels that differ from the image's edge color or are opaque. */
 export function contentCrop(img: LabelInput): { left: number; top: number; right: number; bottom: number } {
   const bg = rgbToLab(edgeColor(img));
-  const step = Math.max(img.width, img.height) <= 256 ? 1 : 2;
   let hasTransparentEdge = false;
-  for (let x = 0; x < img.width; x += step) {
+  for (let x = 0; x < img.width; x++) {
     if (readAlpha(img, x, 0) < 128 || readAlpha(img, x, img.height - 1) < 128) { hasTransparentEdge = true; break; }
   }
   let x0 = img.width, y0 = img.height, x1 = -1, y1 = -1;
-  for (let y = 0; y < img.height; y += step) {
-    for (let x = 0; x < img.width; x += step) {
+  for (let y = 0; y < img.height; y++) {
+    for (let x = 0; x < img.width; x++) {
       if (hasTransparentEdge) {
         if (readAlpha(img, x, y) < 128) continue;
       } else if (labDist2(rgbToLab(readRgb(img, x, y)), bg) < 0.08 ** 2) {
@@ -68,16 +67,15 @@ export function contentCrop(img: LabelInput): { left: number; top: number; right
     }
   }
   if (x1 < 0) return { left: 0, top: 0, right: 0, bottom: 0 };
-  const pad = Math.max(img.width, img.height) <= 64 ? 0 : 2;
   return {
-    left: Math.max(0, x0 - pad) / img.width,
-    top: Math.max(0, y0 - pad) / img.height,
-    right: Math.max(0, img.width - 1 - x1 - pad) / img.width,
-    bottom: Math.max(0, img.height - 1 - y1 - pad) / img.height,
+    left: x0 / img.width,
+    top: y0 / img.height,
+    right: (img.width - 1 - x1) / img.width,
+    bottom: (img.height - 1 - y1) / img.height,
   };
 }
 
-/** Label every crop pixel with the nearest of `use` palette colors; knocked-out pixels get `background`. */
+/** Label every crop pixel with the nearest of `use` palette colors; knocked-out pixels get `knockoutTo` (edge mode) or `background`. */
 export function labelPixels(
   img: LabelInput,
   palette: { hex: string }[],
@@ -86,6 +84,7 @@ export function labelPixels(
   knockout: boolean,
   knockoutMode: KnockoutMode = "global",
   transparent: TransparentMode = "white",
+  knockoutTo = background,
 ): LabelMap {
   const { x0, y0, w, h } = img.crop;
   const W = Math.max(1, Math.floor(w)), H = Math.max(1, Math.floor(h));
@@ -146,7 +145,7 @@ export function labelPixels(
     for (let y = 0; y < H; y++) { seed(0, y); seed(W - 1, y); }
     while (head < tail) {
       const i = queue[head++];
-      if (labels[i] !== EMPTY) labels[i] = background;
+      if (labels[i] !== EMPTY) labels[i] = knockoutTo;
       const x = i % W, y = (i - x) / W;
       if (x > 0 && !visited[i - 1] && bgMatch[i - 1]) { visited[i - 1] = 1; queue[tail++] = i - 1; }
       if (x < W - 1 && !visited[i + 1] && bgMatch[i + 1]) { visited[i + 1] = 1; queue[tail++] = i + 1; }

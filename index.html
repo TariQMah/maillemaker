@@ -91,7 +91,7 @@
           <div class="section-head">
             <h3>Palette</h3>
             <div class="group">
-              <button id="btn-reset-palette" class="ghost-btn small" title="Reset to starter colors (Silver, Black, Red, Orange, Yellow)">Reset</button>
+              <button id="btn-reset-palette" class="ghost-btn small" title="Remove colors no ring is using">Clear unused</button>
               <button id="btn-add-color" class="subtle-btn small" title="Add any custom hex color">+ Custom</button>
             </div>
           </div>
@@ -184,6 +184,7 @@
 
           <p class="hint" id="size-target-note" hidden>Target size at the current stretch. Materials shows the full range.</p>
 
+          <div class="micro-label spaced-sm">Quick sizes, in rings</div>
           <div class="preset-chips" id="size-presets">
             <button type="button" class="chip-btn" data-cols="20" data-rows="20">20×20</button>
             <button type="button" class="chip-btn" data-cols="32" data-rows="32">32×32</button>
@@ -455,22 +456,20 @@
           <select id="new-ring-size"></select>
         </label>
 
-        <div class="micro-label spaced-sm">Quick size presets</div>
+        <div class="micro-label spaced-sm">Sheet size, in rings</div>
         <div class="template-grid">
-          <button type="button" class="template-card" data-tpl-cols="20" data-tpl-rows="20"><strong>20 × 20</strong><span>Small patch / pixel art</span></button>
-          <button type="button" class="template-card" data-tpl-cols="32" data-tpl-rows="32"><strong>32 × 32</strong><span>Medium emblem</span></button>
-          <button type="button" class="template-card" data-tpl-cols="40" data-tpl-rows="30"><strong>40 × 30</strong><span>Standard inlay</span></button>
-          <button type="button" class="template-card" data-tpl-cols="60" data-tpl-rows="40"><strong>60 × 40</strong><span>Large wall piece</span></button>
+          <button type="button" class="template-card" data-tpl-cols="20" data-tpl-rows="20"><strong>20 × 20 rings</strong><span data-tpl-size></span></button>
+          <button type="button" class="template-card" data-tpl-cols="32" data-tpl-rows="32"><strong>32 × 32 rings</strong><span data-tpl-size></span></button>
+          <button type="button" class="template-card" data-tpl-cols="40" data-tpl-rows="30"><strong>40 × 30 rings</strong><span data-tpl-size></span></button>
+          <button type="button" class="template-card" data-tpl-cols="60" data-tpl-rows="40"><strong>60 × 40 rings</strong><span data-tpl-size></span></button>
         </div>
 
         <div class="row2 spaced-sm">
-          <label class="field">Columns (width)<input id="new-cols" type="number" min="2" max="200" value="20" required /></label>
-          <label class="field">Rows (height)<input id="new-rows" type="number" min="2" max="200" value="20" required /></label>
+          <label class="field">Columns (rings across)<input id="new-cols" type="number" min="2" max="200" value="20" required /></label>
+          <label class="field">Rows (rings down)<input id="new-rows" type="number" min="2" max="200" value="20" required /></label>
         </div>
 
-        <label class="field">Starting base color
-          <select id="new-base-color"></select>
-        </label>
+        <p class="hint" id="new-size-note"></p>
 
         <div class="dialog-foot">
           <button type="button" class="subtle-btn" data-close-dialog>Cancel</button>
@@ -557,6 +556,7 @@
             </div>
           </div>
 
+          <p class="hint">Picture looks washed out or muddy as rings? Adjust it here. The ring colors update as you drag. <strong>Contrast</strong> separates similar shades, <strong>saturation</strong> makes dull colors match brighter rings, and <strong>brightness</strong> brings up dark areas.</p>
           <div class="import-adjust-grid">
             <label class="field">
               <span class="field-row"><span>Brightness</span><span class="mono-val" id="imp-br-val">0</span></span>
@@ -575,14 +575,14 @@
 
         <div class="import-col-mid">
           <div class="import-col-head">
-            <span class="micro-label">2. Pixelated ring preview</span>
+            <span class="micro-label">2. How it looks in rings</span>
             <span class="mono-val" id="imp-preview-dims">20 × 20 rings</span>
           </div>
           <div class="pixel-preview-stage">
             <canvas id="imp-pixel-canvas"></canvas>
           </div>
 
-          <div class="micro-label spaced-sm">Recommended canvas sizes</div>
+          <div class="micro-label spaced-sm">Sheet size</div>
           <div class="rec-sizes-grid" id="imp-rec-sizes"></div>
 
           <div class="row2 spaced-sm">
@@ -597,7 +597,7 @@
           </div>
           <div class="import-colors-box">
             <div class="segmented full" id="imp-color-mode">
-              <button type="button" class="seg active" data-imp-colors="extract">Convert to N colors</button>
+              <button type="button" class="seg active" data-imp-colors="extract">Colors from picture</button>
               <button type="button" class="seg" data-imp-colors="palette">My palette</button>
             </div>
 
@@ -617,7 +617,7 @@
               <input id="imp-color-count" type="range" min="2" max="10" value="4" />
               <label class="checkbox-field" style="margin-top:4px;margin-bottom:4px;">
                 <input type="checkbox" id="imp-snap-real" checked />
-                <span>Snap to real jump-ring colors</span>
+                <span>Only use ring colors sold in my ring size</span>
               </label>
             </div>
 
@@ -625,19 +625,22 @@
             <div class="imp-swatches-row" id="imp-swatches"></div>
 
             <div class="spaced-sm">
-              <label class="field">Background removal
+              <label class="field">Picture background
                 <select id="imp-knockout">
-                  <option value="off">Keep original</option>
-                  <option value="edge">Remove outer border</option>
+                  <option value="keep">Keep it</option>
+                  <option value="silver">Swap for silver rings</option>
+                  <option value="gaps">Leave it out (no rings)</option>
                 </select>
               </label>
+              <p class="hint" id="imp-knockout-hint"></p>
               <label class="field">Conversion style
                 <select id="imp-style">
-                  <option value="crisp">Crisp blocks (logos / pixel art)</option>
-                  <option value="smooth">Smooth (average)</option>
-                  <option value="dither">Shaded (dithered)</option>
+                  <option value="crisp">Crisp</option>
+                  <option value="smooth">Smooth</option>
+                  <option value="dither">Shaded</option>
                 </select>
               </label>
+              <p class="hint" id="imp-style-hint"></p>
             </div>
           </div>
         </div>
